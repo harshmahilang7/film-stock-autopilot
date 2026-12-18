@@ -63,6 +63,7 @@ jobs:
     timeout-minutes: 180
     env:
       YT_READY: ${{ secrets.YT_REFRESH_TOKEN != '' }}
+      HAS_GROQ: ${{ secrets.GROQ_API_KEY != '' }}
 
     steps:
       - name: Checkout repository
@@ -106,6 +107,12 @@ jobs:
               for k in ["title", "description", "tags", "duration", "thumb_text", "image_prompt", "video_prompt", "music_prompt", "nature_prompt", "frequencies", "row_id"]:
                   val = str(p.get(k, "")).replace("\n", " ")
                   f.write(f"JOB_{k.upper()}={val}\n")
+
+      - name: AI Brain (Groq) for scheduled runs
+        if: ${{ github.event_name == 'schedule' && env.HAS_GROQ == 'true' }}
+        env:
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+        run: python scripts/brain_groq.py
 
       - name: Generate 1 image, thumbnail, 10s video, and 3-layer audio
         env:

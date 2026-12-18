@@ -1,0 +1,70 @@
+"""Standalone Groq AI Brain for GitHub Actions cron runs (creates fresh 8h SleepTube/Nature ideas + SEO)."""
+
+import json
+import os
+import random
+import requests
+
+
+def generate_idea(api_key: str) -> dict:
+    """Call Groq free API to generate a unique 8h sleep/ambient video idea and SEO metadata."""
+    themes = [
+        "8 hours cozy cabin rain and fireplace sleep ambience",
+        "8 hours powerful waterfall white noise for deep sleep",
+        "3.2Hz delta waves cosmic space floating deep sleep",
+        "10Hz alpha waves misty forest stream calm focus",
+        "432Hz deep healing night rain on forest leaves",
+    ]
+    seed = random.choice(themes)
+
+    resp = requests.post(
+        "https://api.groq.com/openai/v1/chat/completions",
+        headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+        json={
+            "model": "llama-3.3-70b-versatile",
+            "temperature": 0.85,
+            "response_format": {"type": "json_object"},
+            "messages": [
+                {
+                    "role": "system",
+                    "content": "You are a top YouTube Sleep & Ambient producer (like SleepTube & ProArtInc). Output ONLY valid JSON.",
+                },
+                {
+                    "role": "user",
+                    "content": (
+                        f"Create ONE fresh 8-hour sleep/ambience video concept inspired by: '{seed}'.\n"
+                        "Return strict JSON with keys:\n"
+                        "title (catchy YouTube title <= 70 chars), duration ('8h'), "
+                        "frequencies (e.g. '3.2 Hz' or '4 Hz' or '432 Hz'), "
+                        "thumb_text (short 2-4 words, e.g. '4Hz Cabin Rain'), "
+                        "thumb_subtitle (short 2-4 words, e.g. '8 Hours Deep Sleep'), "
+                        "image_prompt (vivid 16:9 scenic prompt, no text/logos), "
+                        "video_prompt (calm looping motion prompt), "
+                        "music_prompt (ambient pad/music prompt), "
+                        "nature_prompt (exact nature sounds matching the scene, e.g. rain/waterfall/fireplace or pure space), "
+                        "description (SEO YouTube description with benefits & hashtags), "
+                        "tags (comma-separated SEO tags)."
+                    ),
+                },
+            ],
+        },
+        timeout=45,
+    )
+    resp.raise_for_status()
+    return json.loads(resp.json()["choices"][0]["message"]["content"])
+
+
+if __name__ == "__main__":
+    key = os.environ["GROQ_API_KEY"]
+    idea = generate_idea(key)
+    gh_env = os.environ.get("GITHUB_ENV")
+    if gh_env:
+        with open(gh_env, "a", encoding="utf-8") as f:
+            for k in [
+                "title", "description", "tags", "duration", "thumb_text", "thumb_subtitle",
+                "image_prompt", "video_prompt", "music_prompt", "nature_prompt", "frequencies",
+            ]:
+                val = str(idea.get(k, "")).replace("\n", " ")
+                if val:
+                    f.write(f"JOB_{k.upper()}={val}\n")
+    print(json.dumps(idea, indent=2))
