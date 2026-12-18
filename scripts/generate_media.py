@@ -430,49 +430,63 @@ def synthesize_musical_sleep_pad(
     if include_bed:
         rng = np.random.default_rng(108)
         prompt_l = nature_prompt.lower()
-        is_rain = any(k in prompt_l for k in ("rain", "storm", "cabin", "drizzle"))
-        is_fire = any(k in prompt_l for k in ("fire", "fireplace", "hearth", "crackle"))
+        is_rain = any(k in prompt_l for k in ("rain", "storm", "drizzle", "downpour"))
+        is_fire = any(k in prompt_l for k in ("fire", "fireplace", "hearth", "crackle", "bonfire"))
+        is_water = any(k in prompt_l for k in ("water", "stream", "river", "ocean", "waves"))
 
-        # Base stereo decorrelated steady rain / stream wash (band-shaped 250Hz - 5.5kHz)
-        def shaped_noise(seed_offset: int, power: float, hi_cut: float) -> np.ndarray:
+        def shaped_noise(seed_offset: int, power: float, lo_cut: float, hi_cut: float) -> np.ndarray:
             local_rng = np.random.default_rng(108 + seed_offset)
             spec = np.fft.rfft(local_rng.standard_normal(n))
             freqs = np.fft.rfftfreq(n, d=1.0 / sr)
             freqs[0] = 1.0
             shaped = spec / (freqs ** power)
-            shaped[freqs < 120] *= 0.25
-            shaped[freqs > hi_cut] *= 0.12
+            shaped[freqs < lo_cut] *= 0.2
+            shaped[freqs > hi_cut] *= 0.1
             sig = np.fft.irfft(shaped, n=n)
             return sig / (np.max(np.abs(sig)) + 1e-9)
 
-        rain_l = shaped_noise(1, 0.72 if is_rain else 1.05, 5800 if is_rain else 2400)
-        rain_r = shaped_noise(2, 0.72 if is_rain else 1.05, 5800 if is_rain else 2400)
-        bed_gain = 0.26 if is_rain else 0.18
-        left += rain_l * bed_gain
-        right += rain_r * bed_gain
+        if is_rain or is_water:
+            wash_l = shaped_noise(1, 0.72 if is_rain else 0.90, 220, 5800 if is_rain else 3200)
+            wash_r = shaped_noise(2, 0.72 if is_rain else 0.90, 220, 5800 if is_rain else 3200)
+            left += wash_l * 0.22
+            right += wash_r * 0.22
 
         if is_rain:
-            # Individual raindrop patters on roof/window (short filtered impulses)
             drop_len = int(0.018 * sr)
             dt = np.linspace(0, 0.018, drop_len, endpoint=False)
-            num_drops = duration_sec * 42
-            for pos in rng.integers(0, n - drop_len, size=num_drops):
+            for pos in rng.integers(0, n - drop_len, size=duration_sec * 38):
                 freq = rng.uniform(900, 3400)
-                amp = rng.uniform(0.02, 0.09)
+                amp = rng.uniform(0.025, 0.085)
                 pan = rng.uniform(0.15, 0.85)
-                drop = amp * np.exp(-dt * rng.uniform(180, 380)) * np.sin(2.0 * np.pi * freq * dt)
+                drop = amp * np.exp(-dt * rng.uniform(180, 360)) * np.sin(2.0 * np.pi * freq * dt)
                 left[pos:pos + drop_len] += drop * (1.0 - pan)
                 right[pos:pos + drop_len] += drop * pan
 
         if is_fire:
-            # Soft warm fireplace crackle pops
-            pop_len = int(0.012 * sr)
-            pt = np.linspace(0, 0.012, pop_len, endpoint=False)
-            for pos in rng.integers(0, n - pop_len, size=duration_sec * 5):
-                pop = rng.uniform(0.04, 0.13) * np.exp(-pt * 420) * rng.standard_normal(pop_len)
-                pan = rng.uniform(0.25, 0.75)
-                left[pos:pos + pop_len] += pop * (1.0 - pan)
-                right[pos:pos + pop_len] += pop * pan
+            # Warm flickering hearth flame rumble + distinct crisp wood crackles & pops
+            flame_l = shaped_noise(3, 1.35, 60, 420)
+            flame_r = shaped_noise(4, 1.35, 60, 420)
+            flicker = 0.65 + 0.35 * np.sin(2.0 * np.pi * (9.0 / duration_sec) * t)
+            left += flame_l * 0.20 * flicker
+            right += flame_r * 0.20 * flicker
+
+            pop_len = int(0.026 * sr)
+            pt = np.linspace(0, 0.026, pop_len, endpoint=False)
+            for pos in rng.integers(0, n - pop_len, size=duration_sec * 18):
+                snap = rng.uniform(0.16, 0.42) * np.exp(-pt * rng.uniform(140, 320)) * rng.standard_normal(pop_len)
+                # Mix subtle woody resonance into crackle
+                wood = 0.35 * np.sin(2.0 * np.pi * rng.uniform(600, 1800) * pt) * np.exp(-pt * 240)
+                crackle = snap + (wood * rng.uniform(0.12, 0.28))
+                pan = rng.uniform(0.3, 0.7)
+                left[pos:pos + pop_len] += crackle * (1.0 - pan)
+                right[pos:pos + pop_len] += crackle * pan
+
+        if not (is_rain or is_fire or is_water):
+            # Pure smooth warm ambient air/space bed (no rain)
+            air_l = shaped_noise(5, 1.35, 40, 1200)
+            air_r = shaped_noise(6, 1.35, 40, 1200)
+            left += air_l * 0.12
+            right += air_r * 0.12
 
     stereo = np.stack([left, right], axis=1)
     pcm16 = (np.clip(stereo, -0.88, 0.88) * 32767.0).astype(np.int16)
