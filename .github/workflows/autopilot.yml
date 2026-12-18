@@ -63,7 +63,7 @@ jobs:
     timeout-minutes: 180
     env:
       YT_READY: ${{ secrets.YT_REFRESH_TOKEN != '' }}
-      HAS_GROQ: ${{ secrets.GROQ_API_KEY != '' }}
+      HAS_GROQ: ${{ secrets.GROQ_API_KEY != '' || secrets.GROQ_API_KEYS != '' }}
 
     steps:
       - name: Checkout repository
@@ -112,6 +112,7 @@ jobs:
         if: ${{ github.event_name == 'schedule' && env.HAS_GROQ == 'true' }}
         env:
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          GROQ_API_KEYS: ${{ secrets.GROQ_API_KEYS }}
         run: python scripts/brain_groq.py
 
       - name: Generate 1 image, thumbnail, 10s video, and 3-layer audio

@@ -55,8 +55,24 @@ def generate_idea(api_key: str) -> dict:
 
 
 if __name__ == "__main__":
-    key = os.environ["GROQ_API_KEY"]
-    idea = generate_idea(key)
+    raw_keys = os.environ.get("GROQ_API_KEYS") or os.environ.get("GROQ_API_KEY", "")
+    keys = [k.strip() for k in raw_keys.split(",") if k.strip()]
+    if not keys:
+        raise SystemExit("No GROQ_API_KEY or GROQ_API_KEYS provided.")
+
+    idea = None
+    last_err = None
+    for idx, key in enumerate(keys, 1):
+        try:
+            idea = generate_idea(key)
+            break
+        except Exception as exc:
+            last_err = exc
+            print(f"[groq] Key {idx}/{len(keys)} failed ({exc}), trying next...")
+
+    if idea is None:
+        raise SystemExit(f"All Groq API keys failed: {last_err}")
+
     gh_env = os.environ.get("GITHUB_ENV")
     if gh_env:
         with open(gh_env, "a", encoding="utf-8") as f:
