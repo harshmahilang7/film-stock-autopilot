@@ -56,17 +56,23 @@ function runDailyAutopilot() {
         .getValues().flat().filter(Boolean)
     : [];
 
-  const seeds = ["delta waves sleep music", "alpha waves forest focus", "gentle night rain sleep", "gamma waves study music"];
+  const seeds = [
+    "8 hours rain sleep sound no ads",
+    "waterfall white noise sleep",
+    "delta waves sleep music cosmic",
+    "alpha waves forest stream focus",
+    "cozy cabin rain fireplace 8 hours"
+  ];
   const seed = seeds[Math.floor(Math.random() * seeds.length)];
   const trends = getYouTubeSuggestions(seed);
 
-  const systemPrompt = "You are a YouTube Sleep & Ambient Channel producer (like SleepTube). Output ONLY valid JSON.";
+  const systemPrompt = "You are a YouTube Sleep & Ambient Channel producer (like SleepTube, ProArtInc, The Honest Guys). Output ONLY valid JSON.";
   const userPrompt = [
-    "Create ONE fresh, unique 1-hour ambient/binaural video idea.",
+    "Create ONE fresh, unique 8-hour ambient/nature/binaural sleep video idea.",
     "Trending YouTube searches: " + JSON.stringify(trends),
     "Do NOT repeat these past titles: " + JSON.stringify(pastTitles),
     "Return strict JSON with keys:",
-    "title, duration (use '1h'), frequencies (e.g. '3.2 Hz' or '10 Hz' or '35 Hz'), thumb_text (max 4 words),",
+    "title, duration (use '8h'), frequencies (e.g. '3.2 Hz' or '4 Hz' or '432 Hz'), thumb_text (max 4 words),",
     "image_prompt, video_prompt, music_prompt, nature_prompt, description (with benefits & hashtags), tags (comma-separated)."
   ].join("\n");
 

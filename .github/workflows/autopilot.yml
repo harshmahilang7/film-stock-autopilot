@@ -25,9 +25,9 @@ on:
         required: false
         default: "sleep music,3.2hz delta waves,binaural beats,deep sleep,healing frequencies"
       duration:
-        description: "Video duration (e.g. 1h, 3h)"
+        description: "Video duration (e.g. 1m, 1h, 3h, 8h)"
         required: false
-        default: "1h"
+        default: "8h"
       thumb_text:
         description: "Thumbnail text"
         required: false
@@ -60,7 +60,7 @@ on:
 jobs:
   produce-and-upload:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 180
     env:
       YT_READY: ${{ secrets.YT_REFRESH_TOKEN != '' }}
 
@@ -118,6 +118,7 @@ jobs:
         run: |
           xvfb-run -a python scripts/generate_media.py \
             --mode "${{ github.event.inputs.mode || 'gflow' }}" \
+            --strict-gflow \
             --title "$JOB_TITLE" \
             --image-prompt "$JOB_IMAGE_PROMPT" \
             --video-prompt "$JOB_VIDEO_PROMPT" \

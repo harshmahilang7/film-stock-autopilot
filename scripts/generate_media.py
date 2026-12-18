@@ -255,8 +255,10 @@ def generate_clean_motion_clip(base_image: Path, out_path: Path) -> None:
     print(f"[video] Saved clean 1080p clip: {out_path}")
 
 
-def generate_via_gflow(image_prompt: str, motion_prompt: str, base_image: Path, out_video: Path) -> bool:
-    """Primary: Google Flow via gflow-cli (nano2 + omni-1.2-flash + free 1080p upscale + watermark)."""
+def generate_via_gflow(
+    image_prompt: str, motion_prompt: str, base_image: Path, out_video: Path, logo_path: Path
+) -> bool:
+    """Primary: Google Flow via gflow-cli (nano2 + omni-1.2-flash + free 1080p upscale + watermark + logo)."""
     import shutil
     try:
         import watermark
@@ -317,15 +319,33 @@ def generate_via_gflow(image_prompt: str, motion_prompt: str, base_image: Path, 
         if watermark:
             watermark.clean_video(out_video)
 
-        # Ensure exact 1080p30 H.264 format
+        # Overlay white Filmstock HD logo top-right & encode 1080p30 sized for up to 8h GitHub builds
         norm = out_video.with_suffix(".norm.mp4")
-        subprocess.run(
-            ["ffmpeg", "-y", "-i", str(out_video), "-vf", "scale=1920:1080:force_original_aspect_ratio=increase,crop=1920:1080,fps=30",
-             "-c:v", "libx264", "-preset", "medium", "-crf", "17", "-pix_fmt", "yuv420p", "-an", str(norm)],
-            check=True,
-        )
+        white_logo = make_white_logo(logo_path, target_width=215)
+        if white_logo:
+            logo_png = out_video.with_suffix(".logo.png")
+            white_logo.save(logo_png)
+            subprocess.run(
+                [
+                    "ffmpeg", "-y", "-i", str(out_video), "-i", str(logo_png),
+                    "-filter_complex",
+                    "[0:v]scale=1920:1080:force_original_aspect_ratio=increase,crop=1920:1080,fps=30[bg];"
+                    "[bg][1:v]overlay=W-w-32:26:format=auto,format=yuv420p[v]",
+                    "-map", "[v]", "-c:v", "libx264", "-preset", "medium", "-crf", "23",
+                    "-maxrate", "2200k", "-bufsize", "4400k", "-an", str(norm),
+                ],
+                check=True,
+            )
+            logo_png.unlink(missing_ok=True)
+        else:
+            subprocess.run(
+                ["ffmpeg", "-y", "-i", str(out_video), "-vf", "scale=1920:1080:force_original_aspect_ratio=increase,crop=1920:1080,fps=30",
+                 "-c:v", "libx264", "-preset", "medium", "-crf", "23", "-maxrate", "2200k", "-bufsize", "4400k",
+                 "-pix_fmt", "yuv420p", "-an", str(norm)],
+                check=True,
+            )
         norm.replace(out_video)
-        print(f"[gflow] Saved 1080p Flow video: {out_video}")
+        print(f"[gflow] Saved 1080p Flow video with logo: {out_video}")
         return True
     except Exception as exc:
         print(f"[gflow] Error: {exc}")
@@ -432,7 +452,7 @@ def synthesize_musical_sleep_pad(
         prompt_l = nature_prompt.lower()
         is_rain = any(k in prompt_l for k in ("rain", "storm", "drizzle", "downpour"))
         is_fire = any(k in prompt_l for k in ("fire", "fireplace", "hearth", "crackle", "bonfire"))
-        is_water = any(k in prompt_l for k in ("water", "stream", "river", "ocean", "waves"))
+        is_water = any(k in prompt_l for k in ("water", "waterfall", "falls", "stream", "river", "ocean", "waves", "white noise"))
 
         def shaped_noise(seed_offset: int, power: float, lo_cut: float, hi_cut: float) -> np.ndarray:
             local_rng = np.random.default_rng(108 + seed_offset)
@@ -496,6 +516,7 @@ def synthesize_musical_sleep_pad(
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--mode", choices=["gflow", "stock", "ai_motion", "modal"], default="gflow")
+    parser.add_argument("--strict-gflow", action="store_true", help="Fail instead of falling back if Google Flow fails")
     parser.add_argument("--title", required=True)
     parser.add_argument("--image-prompt", required=True)
     parser.add_argument("--video-prompt", default="misty forest lake night")
@@ -529,7 +550,9 @@ def main() -> None:
 
     got_visuals = False
     if args.mode == "gflow":
-        got_visuals = generate_via_gflow(args.image_prompt, args.video_prompt, base_img, clip_vid)
+        got_visuals = generate_via_gflow(args.image_prompt, args.video_prompt, base_img, clip_vid, Path(args.logo))
+        if not got_visuals and args.strict_gflow:
+            raise SystemExit("Google Flow failed and --strict-gflow is enabled (no fallback).")
     elif args.mode == "stock":
         got_visuals = fetch_pexels_video(args.video_prompt, clip_vid, base_img)
 
