@@ -111,10 +111,13 @@ def generate_image(prompt: str, out_path: Path) -> None:
 
 
 def make_white_logo(logo_black_path: Path, target_width: int = 215) -> Image.Image | None:
-    """Convert black transparent logo into pure white transparent logo."""
+    """Trim transparent padding and convert black logo into pure white transparent logo."""
     if not logo_black_path.exists():
         return None
     logo = Image.open(logo_black_path).convert("RGBA")
+    bbox = logo.getbbox()
+    if bbox:
+        logo = logo.crop(bbox)
     _, _, _, a = logo.split()
     white = Image.merge("RGBA", (
         Image.new("L", logo.size, 255),
@@ -123,7 +126,7 @@ def make_white_logo(logo_black_path: Path, target_width: int = 215) -> Image.Ima
         a,
     ))
     ratio = target_width / white.width
-    return white.resize((target_width, int(white.height * ratio)), Image.Resampling.LANCZOS)
+    return white.resize((target_width, max(1, int(white.height * ratio))), Image.Resampling.LANCZOS)
 
 
 def create_thumbnail(
@@ -235,24 +238,37 @@ def fetch_pexels_video(query: str, out_path: Path, base_image_out: Path) -> bool
     return False
 
 
-def generate_clean_motion_clip(base_image: Path, out_path: Path) -> None:
-    """Option 2B: Zero-flicker 1080p30 smooth breathing zoom from crisp AI image."""
-    print("[video] Generating clean 1080p30 zero-flicker motion clip...")
-    subprocess.run(
-        [
-            "ffmpeg", "-y", "-loop", "1", "-i", str(base_image),
-            "-filter_complex",
-            "[0:v]scale=2112:1188,setsar=1,"
-            "zoompan=z='1.0+0.035*sin(2*PI*on/300)':"
-            "x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':"
-            "d=300:s=1920x1080:fps=30,format=yuv420p[v]",
-            "-map", "[v]", "-t", "10",
-            "-c:v", "libx264", "-preset", "medium", "-crf", "17",
-            str(out_path),
-        ],
-        check=True,
-    )
-    print(f"[video] Saved clean 1080p clip: {out_path}")
+def generate_clean_motion_clip(base_image: Path, out_path: Path, logo_path: Path) -> None:
+    """Zero-shake 2K (2560x1440) 10s clip from crisp AI image with top-right white logo."""
+    print("[video] Generating zero-shake 2K (2560x1440) clip with top-right logo...")
+    white_logo = make_white_logo(logo_path, target_width=285)
+    if white_logo:
+        logo_png = out_path.with_suffix(".logo.png")
+        white_logo.save(logo_png)
+        subprocess.run(
+            [
+                "ffmpeg", "-y", "-loop", "1", "-i", str(base_image), "-i", str(logo_png),
+                "-filter_complex",
+                "[0:v]scale=2560:1440:flags=lanczos:force_original_aspect_ratio=increase,"
+                "crop=2560:1440,unsharp=5:5:0.35:5:5:0.0,fps=30[bg];"
+                "[bg][1:v]overlay=W-w-36:28:format=auto,format=yuv420p[v]",
+                "-map", "[v]", "-t", "10", "-c:v", "libx264", "-preset", "medium", "-crf", "22",
+                "-maxrate", "3000k", "-bufsize", "6000k", "-an", str(out_path),
+            ],
+            check=True,
+        )
+        logo_png.unlink(missing_ok=True)
+    else:
+        subprocess.run(
+            [
+                "ffmpeg", "-y", "-loop", "1", "-i", str(base_image),
+                "-vf", "scale=2560:1440:flags=lanczos:force_original_aspect_ratio=increase,crop=2560:1440,fps=30,format=yuv420p",
+                "-t", "10", "-c:v", "libx264", "-preset", "medium", "-crf", "22",
+                "-maxrate", "3000k", "-bufsize", "6000k", "-an", str(out_path),
+            ],
+            check=True,
+        )
+    print(f"[video] Saved zero-shake 2K clip: {out_path}")
 
 
 def generate_via_gflow(
@@ -525,7 +541,7 @@ def main() -> None:
     parser.add_argument("--music-prompt", default="ethereal warm ambient sleep pad")
     parser.add_argument("--nature-prompt", default="gentle night rain forest")
     parser.add_argument("--thumb-text", default="432Hz Deep Sleep")
-    parser.add_argument("--thumb-subtitle", default="Calm Healing Forest")
+    parser.add_argument("--thumb-subtitle", default="")
     parser.add_argument("--logo", default=str(Path(__file__).resolve().parent.parent / "assets" / "logo_black.png"))
     parser.add_argument("--frequencies", default="")
     parser.add_argument("--out-dir", default="build")
@@ -560,7 +576,7 @@ def main() -> None:
 
     if not got_visuals:
         generate_image(args.image_prompt, base_img)
-        generate_clean_motion_clip(base_img, clip_vid)
+        generate_clean_motion_clip(base_img, clip_vid, Path(args.logo))
 
     create_thumbnail(base_img, args.thumb_text, args.thumb_subtitle, Path(args.logo), thumb_img)
 
