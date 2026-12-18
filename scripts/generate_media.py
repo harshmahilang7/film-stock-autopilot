@@ -239,35 +239,17 @@ def fetch_pexels_video(query: str, out_path: Path, base_image_out: Path) -> bool
 
 
 def generate_clean_motion_clip(base_image: Path, out_path: Path, logo_path: Path) -> None:
-    """Zero-shake 2K (2560x1440) 10s clip from crisp AI image with top-right white logo."""
-    print("[video] Generating zero-shake 2K (2560x1440) clip with top-right logo...")
-    white_logo = make_white_logo(logo_path, target_width=285)
-    if white_logo:
-        logo_png = out_path.with_suffix(".logo.png")
-        white_logo.save(logo_png)
-        subprocess.run(
-            [
-                "ffmpeg", "-y", "-loop", "1", "-i", str(base_image), "-i", str(logo_png),
-                "-filter_complex",
-                "[0:v]scale=2560:1440:flags=lanczos:force_original_aspect_ratio=increase,"
-                "crop=2560:1440,unsharp=5:5:0.35:5:5:0.0,fps=30[bg];"
-                "[bg][1:v]overlay=W-w-36:28:format=auto,format=yuv420p[v]",
-                "-map", "[v]", "-t", "10", "-c:v", "libx264", "-preset", "medium", "-crf", "22",
-                "-maxrate", "3000k", "-bufsize", "6000k", "-an", str(out_path),
-            ],
-            check=True,
-        )
-        logo_png.unlink(missing_ok=True)
-    else:
-        subprocess.run(
-            [
-                "ffmpeg", "-y", "-loop", "1", "-i", str(base_image),
-                "-vf", "scale=2560:1440:flags=lanczos:force_original_aspect_ratio=increase,crop=2560:1440,fps=30,format=yuv420p",
-                "-t", "10", "-c:v", "libx264", "-preset", "medium", "-crf", "22",
-                "-maxrate", "3000k", "-bufsize", "6000k", "-an", str(out_path),
-            ],
-            check=True,
-        )
+    """Zero-shake 2K (2560x1440) 10s clip from crisp AI image."""
+    print("[video] Generating zero-shake 2K (2560x1440) clip...")
+    subprocess.run(
+        [
+            "ffmpeg", "-y", "-loop", "1", "-i", str(base_image),
+            "-vf", "scale=2560:1440:flags=lanczos:force_original_aspect_ratio=increase,crop=2560:1440,unsharp=5:5:0.35:5:5:0.0,fps=30,format=yuv420p",
+            "-t", "10", "-c:v", "libx264", "-preset", "medium", "-crf", "22",
+            "-maxrate", "3000k", "-bufsize", "6000k", "-an", str(out_path),
+        ],
+        check=True,
+    )
     print(f"[video] Saved zero-shake 2K clip: {out_path}")
 
 
@@ -335,35 +317,17 @@ def generate_via_gflow(
         if watermark:
             watermark.clean_video(out_video)
 
-        # Overlay white Filmstock HD logo top-right & encode 2K (2560x1440) sized for 8h GitHub builds
+        # Encode clean 2K (2560x1440) 10s loop (logo & transparent intro/outro cards applied in assemble_video.py)
         norm = out_video.with_suffix(".norm.mp4")
-        white_logo = make_white_logo(logo_path, target_width=285)
-        if white_logo:
-            logo_png = out_video.with_suffix(".logo.png")
-            white_logo.save(logo_png)
-            subprocess.run(
-                [
-                    "ffmpeg", "-y", "-i", str(out_video), "-i", str(logo_png),
-                    "-filter_complex",
-                    "[0:v]scale=2560:1440:flags=lanczos:force_original_aspect_ratio=increase,"
-                    "crop=2560:1440,unsharp=5:5:0.35:5:5:0.0,fps=30[bg];"
-                    "[bg][1:v]overlay=W-w-42:34:format=auto,format=yuv420p[v]",
-                    "-map", "[v]", "-c:v", "libx264", "-preset", "medium", "-crf", "22",
-                    "-maxrate", "3000k", "-bufsize", "6000k", "-an", str(norm),
-                ],
-                check=True,
-            )
-            logo_png.unlink(missing_ok=True)
-        else:
-            subprocess.run(
-                ["ffmpeg", "-y", "-i", str(out_video),
-                 "-vf", "scale=2560:1440:flags=lanczos:force_original_aspect_ratio=increase,crop=2560:1440,unsharp=5:5:0.35:5:5:0.0,fps=30",
-                 "-c:v", "libx264", "-preset", "medium", "-crf", "22", "-maxrate", "3000k", "-bufsize", "6000k",
-                 "-pix_fmt", "yuv420p", "-an", str(norm)],
-                check=True,
-            )
+        subprocess.run(
+            ["ffmpeg", "-y", "-i", str(out_video),
+             "-vf", "scale=2560:1440:flags=lanczos:force_original_aspect_ratio=increase,crop=2560:1440,unsharp=5:5:0.35:5:5:0.0,fps=30,format=yuv420p",
+             "-c:v", "libx264", "-preset", "medium", "-crf", "22", "-maxrate", "3000k", "-bufsize", "6000k",
+             "-an", str(norm)],
+            check=True,
+        )
         norm.replace(out_video)
-        print(f"[gflow] Saved 2K (2560x1440) Flow video with logo: {out_video}")
+        print(f"[gflow] Saved clean 2K (2560x1440) Flow video: {out_video}")
         return True
     except Exception as exc:
         print(f"[gflow] Error: {exc}")

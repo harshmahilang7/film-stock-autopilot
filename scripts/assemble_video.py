@@ -1,4 +1,4 @@
-"""Cloud ffmpeg assembler: builds animated Welcome + Outro cards (centered logo) + loops 10s clip via -c:v copy."""
+"""Cloud ffmpeg assembler: transparent fade-in/out Welcome & Outro cards over 2K video + top-right logo body."""
 
 import argparse
 import os
@@ -24,7 +24,7 @@ def parse_duration_seconds(spec: str) -> int:
 
 
 def probe_video_size(clip: Path) -> tuple[int, int]:
-    """Detect width and height of clip_10s.mp4 so intro/outro cards match exactly."""
+    """Detect width and height of clip_10s.mp4."""
     info = subprocess.run(
         ["ffmpeg", "-hide_banner", "-i", str(clip)],
         capture_output=True, text=True, encoding="utf-8", errors="ignore",
@@ -33,30 +33,36 @@ def probe_video_size(clip: Path) -> tuple[int, int]:
     return (int(m.group(1)), int(m.group(2))) if m else (2560, 1440)
 
 
-def make_card_image(width: int, height: int, logo_black: Path, label: str, out_png: Path) -> None:
-    """Render a clean dark card with centered trimmed white Filmstock HD logo + label."""
-    canvas = Image.new("RGB", (width, height), (8, 10, 16))
-    draw = ImageDraw.Draw(canvas)
+def make_trimmed_white_logo(logo_black: Path, target_width: int) -> Image.Image | None:
+    """Trim transparent padding and convert black logo into pure white RGBA."""
+    if not logo_black.exists():
+        return None
+    logo = Image.open(logo_black).convert("RGBA")
+    bbox = logo.getbbox()
+    if bbox:
+        logo = logo.crop(bbox)
+    _, _, _, a = logo.split()
+    white = Image.merge("RGBA", (
+        Image.new("L", logo.size, 255),
+        Image.new("L", logo.size, 255),
+        Image.new("L", logo.size, 255),
+        a,
+    ))
+    ratio = target_width / white.width
+    return white.resize((target_width, max(1, int(white.height * ratio))), Image.Resampling.LANCZOS)
 
-    if logo_black.exists():
-        logo = Image.open(logo_black).convert("RGBA")
-        bbox = logo.getbbox()
-        if bbox:
-            logo = logo.crop(bbox)
-        _, _, _, a = logo.split()
-        white = Image.merge("RGBA", (
-            Image.new("L", logo.size, 255),
-            Image.new("L", logo.size, 255),
-            Image.new("L", logo.size, 255),
-            a,
-        ))
-        target_w = int(width * 0.34)
-        target_h = max(1, int(white.height * (target_w / white.width)))
-        white = white.resize((target_w, target_h), Image.Resampling.LANCZOS)
-        lx = (width - target_w) // 2
-        ly = (height - target_h) // 2 - int(height * 0.05)
-        canvas.paste(white, (lx, ly), white)
-        text_y = ly + target_h + int(height * 0.045)
+
+def make_transparent_card_overlay(width: int, height: int, logo_black: Path, label: str, out_png: Path) -> None:
+    """Create a transparent RGBA overlay with soft dark scrim + centered white logo + label."""
+    overlay = Image.new("RGBA", (width, height), (0, 0, 0, 95))
+    draw = ImageDraw.Draw(overlay)
+
+    white = make_trimmed_white_logo(logo_black, target_width=int(width * 0.30))
+    if white:
+        lx = (width - white.width) // 2
+        ly = (height - white.height) // 2 - int(height * 0.05)
+        overlay.alpha_composite(white, dest=(lx, ly))
+        text_y = ly + white.height + int(height * 0.04)
     else:
         text_y = height // 2
 
@@ -74,25 +80,49 @@ def make_card_image(width: int, height: int, logo_black: Path, label: str, out_p
 
     tb = draw.textbbox((0, 0), label, font=font)
     tx = (width - (tb[2] - tb[0])) // 2
-    draw.text((tx, text_y), label, font=font, fill=(225, 228, 235))
-    canvas.save(out_png)
+    draw.text((tx + 2, text_y + 2), label, font=font, fill=(0, 0, 0, 200))
+    draw.text((tx, text_y), label, font=font, fill=(255, 255, 255, 255))
+    overlay.save(out_png)
 
 
-def render_animated_card(card_png: Path, width: int, height: int, out_mp4: Path) -> None:
-    """Render a 5-second smoothly animated (fade in/out + gentle zoom) card matching H.264 stream params."""
+def render_transparent_card(clip: Path, overlay_png: Path, start_sec: float, out_mp4: Path) -> None:
+    """Overlay transparent card with smooth fade-in/out onto real video (zero shake)."""
     subprocess.run(
         [
-            "ffmpeg", "-y", "-loop", "1", "-i", str(card_png),
+            "ffmpeg", "-y", "-ss", str(start_sec), "-t", "5", "-i", str(clip),
+            "-loop", "1", "-t", "5", "-i", str(overlay_png),
             "-filter_complex",
-            f"[0:v]scale=w='iw*(1+0.012*t)':h=-1:eval=frame,crop={width}:{height},"
-            "fps=30,fade=t=in:st=0:d=1.2,fade=t=out:st=3.8:d=1.2,format=yuv420p[v]",
-            "-map", "[v]", "-t", "5",
+            "[1:v]format=rgba,fade=t=in:st=0:d=1.0:alpha=1,fade=t=out:st=4.0:d=1.0:alpha=1[ov];"
+            "[0:v][ov]overlay=0:0:format=auto,format=yuv420p[v]",
+            "-map", "[v]", "-r", "30",
             "-c:v", "libx264", "-preset", "medium", "-crf", "22",
             "-maxrate", "3000k", "-bufsize", "6000k", "-an",
             str(out_mp4),
         ],
         check=True,
     )
+
+
+def render_body_with_corner_logo(clip: Path, logo_black: Path, width: int, out_mp4: Path) -> None:
+    """Overlay trimmed white Filmstock HD logo onto the top-right corner of the main 10s loop."""
+    white = make_trimmed_white_logo(logo_black, target_width=int(width * 0.115))
+    if not white:
+        out_mp4.write_bytes(clip.read_bytes())
+        return
+    logo_png = out_mp4.with_suffix(".corner.png")
+    white.save(logo_png)
+    subprocess.run(
+        [
+            "ffmpeg", "-y", "-i", str(clip), "-i", str(logo_png),
+            "-filter_complex", "[0:v][1:v]overlay=W-w-36:28:format=auto,format=yuv420p[v]",
+            "-map", "[v]", "-r", "30",
+            "-c:v", "libx264", "-preset", "medium", "-crf", "22",
+            "-maxrate", "3000k", "-bufsize", "6000k", "-an",
+            str(out_mp4),
+        ],
+        check=True,
+    )
+    logo_png.unlink(missing_ok=True)
 
 
 def main() -> None:
@@ -113,30 +143,33 @@ def main() -> None:
     width, height = probe_video_size(clip)
     logo_path = Path(args.logo)
 
-    # Render 5s animated Welcome (intro) and Thank You for Watching (outro) cards
-    intro_png, outro_png = build_dir / "intro_card.png", build_dir / "outro_card.png"
+    # 1. Transparent Welcome & Outro cards over the real video (corner logo hidden during cards)
+    intro_png, outro_png = build_dir / "intro_overlay.png", build_dir / "outro_overlay.png"
     intro_mp4, outro_mp4 = build_dir / "intro_5s.mp4", build_dir / "outro_5s.mp4"
-    make_card_image(width, height, logo_path, "Welcome to Filmstock HD", intro_png)
-    make_card_image(width, height, logo_path, "Thank You for Watching", outro_png)
-    render_animated_card(intro_png, width, height, intro_mp4)
-    render_animated_card(outro_png, width, height, outro_mp4)
+    body_mp4 = build_dir / "clip_body_10s.mp4"
 
-    # Encode 60s master audio once to AAC 192k
+    make_transparent_card_overlay(width, height, logo_path, "Welcome to Filmstock HD", intro_png)
+    make_transparent_card_overlay(width, height, logo_path, "Thank You for Watching", outro_png)
+    render_transparent_card(clip, intro_png, 0.0, intro_mp4)
+    render_transparent_card(clip, outro_png, 5.0, outro_mp4)
+    render_body_with_corner_logo(clip, logo_path, width, body_mp4)
+
+    # 2. Encode 60s master audio once to AAC 192k
     subprocess.run(
         ["ffmpeg", "-y", "-i", str(audio_wav), "-c:a", "aac", "-b:a", "192k", str(audio_aac)],
         check=True,
     )
 
-    # Build concat list: [5s Welcome] + [10s clip * N] + [5s Outro]
+    # 3. Concat [5s transparent Welcome] + [10s body with top-right logo * N] + [5s transparent Outro]
     body_loops = max(1, (seconds - 10) // 10)
     concat_file = build_dir / "concat_list.txt"
     with open(concat_file, "w", encoding="utf-8") as f:
         f.write(f"file '{intro_mp4.resolve().as_posix()}'\n")
         for _ in range(body_loops):
-            f.write(f"file '{clip.resolve().as_posix()}'\n")
+            f.write(f"file '{body_mp4.resolve().as_posix()}'\n")
         f.write(f"file '{outro_mp4.resolve().as_posix()}'\n")
 
-    print(f"[assemble] Muxing {seconds}s video (Welcome + {body_loops}x10s + Outro) via stream-copy...")
+    print(f"[assemble] Muxing {seconds}s {width}x{height} video via stream-copy...")
     subprocess.run(
         [
             "ffmpeg", "-y",
