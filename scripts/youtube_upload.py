@@ -44,6 +44,29 @@ def notify_sheet(row_id: str, video_id: str, publish_at: str) -> None:
         print(f"[sheet] Callback warning: {exc}")
 
 
+def get_or_create_playlist(youtube, playlist_title: str) -> str | None:
+    """Find an existing playlist by title or create it automatically."""
+    if not playlist_title.strip():
+        return None
+    target = playlist_title.strip().lower()
+    resp = youtube.playlists().list(part="snippet", mine=True, maxResults=50).execute()
+    for item in resp.get("items", []):
+        if item["snippet"]["title"].strip().lower() == target:
+            return item["id"]
+    created = youtube.playlists().insert(
+        part="snippet,status",
+        body={
+            "snippet": {
+                "title": playlist_title.strip()[:150],
+                "description": f"Curated {playlist_title.strip()} collection by Filmstock HD.",
+            },
+            "status": {"privacyStatus": "public"},
+        },
+    ).execute()
+    print(f"[youtube] Created new playlist: {playlist_title} ({created['id']})")
+    return created["id"]
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--video", required=True)
@@ -51,6 +74,7 @@ def main() -> None:
     parser.add_argument("--title", required=True)
     parser.add_argument("--description", required=True)
     parser.add_argument("--tags", default="sleep music,binaural beats,deep sleep,healing frequencies")
+    parser.add_argument("--playlist", default="")
     parser.add_argument("--schedule-hours", type=int, default=48)
     parser.add_argument("--row-id", default="")
     args = parser.parse_args()
@@ -94,6 +118,23 @@ def main() -> None:
             media_body=MediaFileUpload(args.thumbnail),
         ).execute()
         print("[youtube] Thumbnail set.")
+
+    if args.playlist.strip():
+        try:
+            pl_id = get_or_create_playlist(youtube, args.playlist)
+            if pl_id:
+                youtube.playlistItems().insert(
+                    part="snippet",
+                    body={
+                        "snippet": {
+                            "playlistId": pl_id,
+                            "resourceId": {"kind": "youtube#video", "videoId": video_id},
+                        }
+                    },
+                ).execute()
+                print(f"[youtube] Added to playlist: {args.playlist}")
+        except Exception as exc:
+            print(f"[youtube] Playlist warning: {exc}")
 
     notify_sheet(args.row_id, video_id, publish_at)
     print(json.dumps({"video_id": video_id, "publish_at": publish_at}))

@@ -1,25 +1,113 @@
-"""Standalone Groq AI Brain for GitHub Actions cron runs (creates fresh 8h SleepTube/Nature ideas + SEO)."""
+"""Smart Groq AI Brain: YouTube Analytics winner analysis + channel deduplication + YouTube Suggest SEO."""
 
 import json
 import os
 import random
+from datetime import datetime, timedelta, timezone
+
 import requests
+from google.oauth2.credentials import Credentials
+from googleapiclient.discovery import build
 
 
-def generate_idea(api_key: str) -> dict:
-    """Call Groq free API to generate a unique 8h sleep/ambient video idea and SEO metadata."""
-    themes = [
-        "3.2Hz delta waves floating in deep cosmic space nebula for REM sleep",
-        "2.8Hz delta waves northern lights aurora borealis over snowy mountains",
-        "528Hz miracle love frequency golden temple meditation and healing",
-        "432Hz deep healing full body detox glowing starry night sky",
-        "35Hz gamma waves futuristic quiet study room deep concentration",
-        "10Hz alpha waves misty emerald forest stream calm focus",
-        "8 hours cozy cabin rain and crackling fireplace sleep ambience",
-        "8 hours powerful forest waterfall white noise for deep sleep",
-        "calm moonlit ocean waves gentle tide night sleep",
+def get_yt_credentials() -> Credentials | None:
+    """Build OAuth2 credentials if YouTube secrets are available."""
+    cid = os.environ.get("YT_CLIENT_ID")
+    csec = os.environ.get("YT_CLIENT_SECRET")
+    rtok = os.environ.get("YT_REFRESH_TOKEN")
+    if not (cid and csec and rtok):
+        return None
+    return Credentials(
+        token=None,
+        refresh_token=rtok,
+        token_uri="https://oauth2.googleapis.com/token",
+        client_id=cid,
+        client_secret=csec,
+        scopes=[
+            "https://www.googleapis.com/auth/youtube",
+            "https://www.googleapis.com/auth/yt-analytics.readonly",
+        ],
+    )
+
+
+def fetch_recent_titles_and_winners(creds: Credentials | None) -> tuple[list[str], list[dict]]:
+    """Fetch last 50 uploaded titles (to avoid repeats) and top Analytics winners."""
+    if not creds:
+        return [], []
+    recent_titles: list[str] = []
+    winners: list[dict] = []
+    try:
+        yt = build("youtube", "v3", credentials=creds)
+        ch = yt.channels().list(part="contentDetails", mine=True).execute()
+        uploads_id = ch["items"][0]["contentDetails"]["relatedPlaylists"]["uploads"]
+        pl = yt.playlistItems().list(part="snippet", playlistId=uploads_id, maxResults=50).execute()
+        title_by_id = {}
+        for item in pl.get("items", []):
+            vid = item["snippet"]["resourceId"]["videoId"]
+            t = item["snippet"]["title"]
+            recent_titles.append(t)
+            title_by_id[vid] = t
+
+        try:
+            yta = build("youtubeAnalytics", "v2", credentials=creds)
+            end = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+            start = (datetime.now(timezone.utc) - timedelta(days=90)).strftime("%Y-%m-%d")
+            rep = yta.reports().query(
+                ids="channel==MINE",
+                startDate=start,
+                endDate=end,
+                metrics="views,estimatedMinutesWatched,averageViewDuration",
+                dimensions="video",
+                sort="-estimatedMinutesWatched",
+                maxResults=8,
+            ).execute()
+            for row in rep.get("rows", []):
+                vid_id, views, mins, avg_dur = row
+                winners.append({
+                    "title": title_by_id.get(vid_id, vid_id),
+                    "views": views,
+                    "watch_minutes": mins,
+                    "avg_sec": avg_dur,
+                })
+        except Exception as exc:
+            print(f"[brain] Analytics note: {exc}")
+    except Exception as exc:
+        print(f"[brain] Channel history note: {exc}")
+    return recent_titles, winners
+
+
+def fetch_youtube_trends(seed: str) -> list[str]:
+    """Pull live YouTube autocomplete keyword suggestions."""
+    try:
+        resp = requests.get(
+            "https://suggestqueries.google.com/complete/search",
+            params={"client": "youtube", "ds": "yt", "q": seed},
+            timeout=10,
+        )
+        text = resp.text
+        start = text.find("[")
+        if start != -1:
+            data = json.loads(text[start:])
+            return [item[0] for item in data[1][:8]]
+    except Exception:
+        pass
+    return []
+
+
+def generate_idea(api_key: str, recent_titles: list[str], winners: list[dict]) -> dict:
+    """Call Groq openai/gpt-oss-120b with Analytics + History + Trends to pick the best new 8h idea."""
+    seeds = [
+        "8 hours rain sleep sound",
+        "waterfall white noise sleep",
+        "delta waves cosmic space sleep",
+        "528hz healing frequency sleep",
+        "432hz deep healing sleep music",
+        "10hz alpha waves forest focus",
+        "35hz gamma waves study music",
+        "cozy cabin fireplace rain 8 hours",
     ]
-    seed = random.choice(themes)
+    seed = random.choice(seeds)
+    trends = fetch_youtube_trends(seed)
 
     resp = requests.post(
         "https://api.groq.com/openai/v1/chat/completions",
@@ -31,23 +119,28 @@ def generate_idea(api_key: str) -> dict:
             "messages": [
                 {
                     "role": "system",
-                    "content": "You are a top YouTube Sleep & Ambient producer (like SleepTube & ProArtInc). Output ONLY valid JSON.",
+                    "content": "You are a data-driven YouTube Sleep & Ambient strategist (like SleepTube & ProArtInc). Output ONLY valid JSON.",
                 },
                 {
                     "role": "user",
                     "content": (
-                        f"Create ONE fresh 8-hour sleep/ambience video concept inspired by: '{seed}'.\n"
-                        "Return strict JSON with keys:\n"
-                        "title (catchy YouTube title <= 70 chars), duration ('8h'), "
-                        "frequencies (e.g. '3.2 Hz' or '4 Hz' or '432 Hz'), "
-                        "thumb_text (short 2-4 words, e.g. '4Hz Cabin Rain'), "
-                        "thumb_subtitle (short 2-4 words, e.g. '8 Hours Deep Sleep'), "
-                        "image_prompt (photorealistic 35mm DSLR / RED cinema camera photograph, natural lighting, raw realistic textures, NO CGI, NO fantasy glow, NO text or logos), "
-                        "video_prompt (realistic natural motion—real water physics, real rain streaks, gentle wind in leaves, steady tripod shot, calm seamless loop), "
-                        "music_prompt (ambient pad/music prompt), "
-                        "nature_prompt (exact nature sounds matching the scene, e.g. rain/waterfall/fireplace or pure space), "
-                        "description (SEO YouTube description with benefits & hashtags), "
-                        "tags (comma-separated SEO tags)."
+                        f"Seed niche: '{seed}'. Live YouTube trends: {json.dumps(trends)}.\n"
+                        f"Top-performing channel winners (double down on what gets high watch time): {json.dumps(winners)}.\n"
+                        f"Already published titles (DO NOT repeat or make near-duplicates of these): {json.dumps(recent_titles)}.\n\n"
+                        "Pick ONE fresh, high-CTR 8-hour video idea and return strict JSON with keys:\n"
+                        "title (compelling SEO YouTube title <= 75 chars),\n"
+                        "duration ('8h'),\n"
+                        "frequencies (e.g. '3.2 Hz' or '4 Hz' or '10 Hz' or '35 Hz' or '432 Hz' or '528 Hz'),\n"
+                        "playlist_name (pick ONE best fit from: 'Deep Sleep & Delta Waves', 'Rain & Cozy Fireplace Sounds', "
+                        "'Waterfall & Nature White Noise', 'Healing Frequencies (432Hz & 528Hz)', 'Focus & Study (Alpha & Gamma)'),\n"
+                        "thumb_text (2-4 punchy words, e.g. '3.2Hz Cosmic Sleep'),\n"
+                        "thumb_subtitle (2-4 words or empty string, e.g. '8 Hours Deep Sleep'),\n"
+                        "image_prompt (photorealistic 35mm DSLR / RED cinema camera photograph, natural lighting, raw realistic textures, NO CGI, NO text/logos),\n"
+                        "video_prompt (realistic natural motion—real water physics, rain, drifting clouds or stars, steady tripod shot, calm seamless loop),\n"
+                        "music_prompt (warm ambient pad / sleep music prompt),\n"
+                        "nature_prompt (exact matching nature sounds ONLY if the scene has them, e.g. rain/waterfall/fireplace, otherwise 'calm space ambience'),\n"
+                        "description (rich SEO YouTube description: hook in first 2 lines, science/benefits, 8-hour chapters 00:00:00 to 08:00:00, and 5 hashtags),\n"
+                        "tags (20-25 comma-separated high-search SEO tags)."
                     ),
                 },
             ],
@@ -64,11 +157,15 @@ if __name__ == "__main__":
     if not keys:
         raise SystemExit("No GROQ_API_KEY or GROQ_API_KEYS provided.")
 
+    creds = get_yt_credentials()
+    recent_titles, winners = fetch_recent_titles_and_winners(creds)
+    print(f"[brain] Loaded {len(recent_titles)} recent titles and {len(winners)} analytics winners.")
+
     idea = None
     last_err = None
     for idx, key in enumerate(keys, 1):
         try:
-            idea = generate_idea(key)
+            idea = generate_idea(key, recent_titles, winners)
             break
         except Exception as exc:
             last_err = exc
@@ -82,7 +179,7 @@ if __name__ == "__main__":
         with open(gh_env, "a", encoding="utf-8") as f:
             for k in [
                 "title", "description", "tags", "duration", "thumb_text", "thumb_subtitle",
-                "image_prompt", "video_prompt", "music_prompt", "nature_prompt", "frequencies",
+                "image_prompt", "video_prompt", "music_prompt", "nature_prompt", "frequencies", "playlist_name",
             ]:
                 val = str(idea.get(k, "")).replace("\n", " ")
                 if val:
