@@ -110,23 +110,31 @@ def generate_image(prompt: str, out_path: Path) -> None:
     print("[image] Saved clean watermark-free image")
 
 
-def make_white_logo(logo_black_path: Path, target_width: int = 215) -> Image.Image | None:
-    """Trim transparent padding and convert black logo into pure white transparent logo."""
+def make_white_logo(logo_black_path: Path, target_width: int = 215, dark: bool = False) -> Image.Image | None:
+    """Trim transparent padding and return pure white (or original dark) logo."""
     if not logo_black_path.exists():
         return None
     logo = Image.open(logo_black_path).convert("RGBA")
     bbox = logo.getbbox()
     if bbox:
         logo = logo.crop(bbox)
-    _, _, _, a = logo.split()
-    white = Image.merge("RGBA", (
-        Image.new("L", logo.size, 255),
-        Image.new("L", logo.size, 255),
-        Image.new("L", logo.size, 255),
-        a,
-    ))
-    ratio = target_width / white.width
-    return white.resize((target_width, max(1, int(white.height * ratio))), Image.Resampling.LANCZOS)
+    if not dark:
+        _, _, _, a = logo.split()
+        logo = Image.merge("RGBA", (
+            Image.new("L", logo.size, 255),
+            Image.new("L", logo.size, 255),
+            Image.new("L", logo.size, 255),
+            a,
+        ))
+    ratio = target_width / logo.width
+    return logo.resize((target_width, max(1, int(logo.height * ratio))), Image.Resampling.LANCZOS)
+
+
+def is_region_bright(img: Image.Image, box: tuple[int, int, int, int], threshold: float = 145.0) -> bool:
+    """Return True if the given (x0, y0, x1, y1) region is bright/white so a dark logo reads better."""
+    crop = img.crop(box).convert("L")
+    pixels = list(crop.getdata())
+    return (sum(pixels) / max(1, len(pixels))) > threshold
 
 
 def create_thumbnail(
@@ -148,9 +156,10 @@ def create_thumbnail(
         draw.line([(0, y), (1280, y)], fill=(0, 0, 0, alpha))
 
     img = Image.alpha_composite(img, overlay)
-    white_logo = make_white_logo(logo_path, target_width=215)
-    if white_logo:
-        img.alpha_composite(white_logo, dest=(1280 - white_logo.width - 28, 22))
+    use_dark = is_region_bright(img, (1280 - 250, 15, 1265, 115))
+    corner_logo = make_white_logo(logo_path, target_width=215, dark=use_dark)
+    if corner_logo:
+        img.alpha_composite(corner_logo, dest=(1280 - corner_logo.width - 28, 22))
 
     img = img.convert("RGB")
     draw = ImageDraw.Draw(img)

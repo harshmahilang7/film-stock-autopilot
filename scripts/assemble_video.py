@@ -33,23 +33,37 @@ def probe_video_size(clip: Path) -> tuple[int, int]:
     return (int(m.group(1)), int(m.group(2))) if m else (2560, 1440)
 
 
-def make_trimmed_white_logo(logo_black: Path, target_width: int) -> Image.Image | None:
-    """Trim transparent padding and convert black logo into pure white RGBA."""
+def make_trimmed_white_logo(logo_black: Path, target_width: int, dark: bool = False) -> Image.Image | None:
+    """Trim transparent padding and return white (or original dark) RGBA logo."""
     if not logo_black.exists():
         return None
     logo = Image.open(logo_black).convert("RGBA")
     bbox = logo.getbbox()
     if bbox:
         logo = logo.crop(bbox)
-    _, _, _, a = logo.split()
-    white = Image.merge("RGBA", (
-        Image.new("L", logo.size, 255),
-        Image.new("L", logo.size, 255),
-        Image.new("L", logo.size, 255),
-        a,
-    ))
-    ratio = target_width / white.width
-    return white.resize((target_width, max(1, int(white.height * ratio))), Image.Resampling.LANCZOS)
+    if not dark:
+        _, _, _, a = logo.split()
+        logo = Image.merge("RGBA", (
+            Image.new("L", logo.size, 255),
+            Image.new("L", logo.size, 255),
+            Image.new("L", logo.size, 255),
+            a,
+        ))
+    ratio = target_width / logo.width
+    return logo.resize((target_width, max(1, int(logo.height * ratio))), Image.Resampling.LANCZOS)
+
+
+def is_clip_corner_bright(clip: Path, width: int, threshold: float = 145.0) -> bool:
+    """Check if the top-right corner of the video is bright/white."""
+    frame_png = clip.with_suffix(".probe.png")
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", str(clip), "-vframes", "1", str(frame_png)], check=False)
+    if not frame_png.exists():
+        return False
+    im = Image.open(frame_png).convert("L")
+    crop = im.crop((max(0, width - int(width * 0.16)), 10, width - 10, int(width * 0.08)))
+    pixels = list(crop.getdata())
+    frame_png.unlink(missing_ok=True)
+    return (sum(pixels) / max(1, len(pixels))) > threshold
 
 
 def make_transparent_card_overlay(width: int, height: int, logo_black: Path, label: str, out_png: Path) -> None:
@@ -104,13 +118,14 @@ def render_transparent_card(clip: Path, overlay_png: Path, start_sec: float, out
 
 
 def render_body_with_corner_logo(clip: Path, logo_black: Path, width: int, out_mp4: Path) -> None:
-    """Overlay trimmed white Filmstock HD logo onto the top-right corner of the main 10s loop."""
-    white = make_trimmed_white_logo(logo_black, target_width=int(width * 0.115))
-    if not white:
+    """Overlay auto-contrasted (white on dark, dark on bright) Filmstock HD logo top-right."""
+    use_dark = is_clip_corner_bright(clip, width)
+    logo_img = make_trimmed_white_logo(logo_black, target_width=int(width * 0.115), dark=use_dark)
+    if not logo_img:
         out_mp4.write_bytes(clip.read_bytes())
         return
     logo_png = out_mp4.with_suffix(".corner.png")
-    white.save(logo_png)
+    logo_img.save(logo_png)
     subprocess.run(
         [
             "ffmpeg", "-y", "-i", str(clip), "-i", str(logo_png),
