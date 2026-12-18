@@ -1,6 +1,9 @@
 name: FILM_STOCK Cloud Autopilot
 
 on:
+  # Safe daily window: 05:00 UTC (10:30 AM IST) — 6+ hours away from systemupdate-bot's cron slots
+  schedule:
+    - cron: "0 5 * * *"
   repository_dispatch:
     types: [generate_video]
   workflow_dispatch:
