@@ -9,11 +9,15 @@ import requests
 def generate_idea(api_key: str) -> dict:
     """Call Groq free API to generate a unique 8h sleep/ambient video idea and SEO metadata."""
     themes = [
-        "8 hours cozy cabin rain and fireplace sleep ambience",
-        "8 hours powerful waterfall white noise for deep sleep",
-        "3.2Hz delta waves cosmic space floating deep sleep",
-        "10Hz alpha waves misty forest stream calm focus",
-        "432Hz deep healing night rain on forest leaves",
+        "3.2Hz delta waves floating in deep cosmic space nebula for REM sleep",
+        "2.8Hz delta waves northern lights aurora borealis over snowy mountains",
+        "528Hz miracle love frequency golden temple meditation and healing",
+        "432Hz deep healing full body detox glowing starry night sky",
+        "35Hz gamma waves futuristic quiet study room deep concentration",
+        "10Hz alpha waves misty emerald forest stream calm focus",
+        "8 hours cozy cabin rain and crackling fireplace sleep ambience",
+        "8 hours powerful forest waterfall white noise for deep sleep",
+        "calm moonlit ocean waves gentle tide night sleep",
     ]
     seed = random.choice(themes)
 
