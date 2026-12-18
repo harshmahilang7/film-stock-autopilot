@@ -55,8 +55,32 @@ def center_crop_16_9(img: Image.Image) -> Image.Image:
 
 
 def generate_image(prompt: str, out_path: Path) -> None:
-    """Generate a clean watermark-free 1920x1080 image."""
+    """Generate a clean watermark-free 1920x1080 image (Cloudflare Workers AI -> SDXL-Lightning -> Pollinations)."""
     full_prompt = f"{prompt}, wide 16:9 landscape, ultra detailed, cinematic lighting, peaceful"
+
+    cf_account = os.environ.get("CF_ACCOUNT_ID")
+    cf_token = os.environ.get("CF_API_TOKEN")
+    if cf_account and cf_token:
+        try:
+            print("[image] Trying Cloudflare Workers AI (@cf/black-forest-labs/flux-1-schnell)...")
+            resp = requests.post(
+                f"https://api.cloudflare.com/client/v4/accounts/{cf_account}/ai/run/@cf/black-forest-labs/flux-1-schnell",
+                headers={"Authorization": f"Bearer {cf_token}"},
+                json={"prompt": full_prompt, "num_steps": 6},
+                timeout=90,
+            )
+            resp.raise_for_status()
+            data = resp.json()
+            b64 = data.get("result", {}).get("image")
+            if b64:
+                import base64
+                from io import BytesIO
+                img = Image.open(BytesIO(base64.b64decode(b64)))
+                center_crop_16_9(img).save(out_path)
+                print("[image] Saved via Cloudflare Workers AI (flux-1-schnell)")
+                return
+        except Exception as exc:
+            print(f"[image] Cloudflare Workers AI skipped ({exc}), trying SDXL-Lightning...")
     try:
         print("[image] Trying AP123/SDXL-Lightning (8-Step)...")
         client = get_hf_client("AP123/SDXL-Lightning")

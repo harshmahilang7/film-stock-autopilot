@@ -98,6 +98,8 @@ jobs:
       - name: Generate 1 image, thumbnail, 10s video, and 3-layer audio
         env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+          CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
           PEXELS_API_KEY: ${{ secrets.PEXELS_API_KEY }}
           FREESOUND_API_KEY: ${{ secrets.FREESOUND_API_KEY }}
           MODAL_WEBHOOK_URL: ${{ secrets.MODAL_WEBHOOK_URL }}
