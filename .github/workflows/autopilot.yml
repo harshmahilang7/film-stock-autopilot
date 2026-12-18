@@ -1,0 +1,135 @@
+name: FILM_STOCK Cloud Autopilot
+
+on:
+  repository_dispatch:
+    types: [generate_video]
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "Generation mode: gflow (Google Flow), stock (Pexels+Freesound), ai_motion, modal"
+        required: true
+        default: "gflow"
+      title:
+        description: "YouTube Video Title"
+        required: true
+        default: "The DEEPEST Healing Sleep | 3.2Hz Delta Brain Waves | Cosmic Night Rain"
+      description:
+        description: "YouTube Description"
+        required: false
+        default: "Deep healing sleep music with 3.2Hz Delta binaural beats, warm ambient pads, and gentle night rain."
+      tags:
+        description: "Comma-separated YouTube tags"
+        required: false
+        default: "sleep music,3.2hz delta waves,binaural beats,deep sleep,healing frequencies"
+      duration:
+        description: "Video duration (e.g. 1h, 3h)"
+        required: false
+        default: "1h"
+      thumb_text:
+        description: "Thumbnail text"
+        required: false
+        default: "3.2Hz DEEP SLEEP"
+      image_prompt:
+        description: "Image prompt"
+        required: false
+        default: "serene cosmic nebula above calm misty forest lake at night, bioluminescent glow"
+      video_prompt:
+        description: "Video motion prompt"
+        required: false
+        default: "slow drifting mist over calm water, twinkling stars, peaceful gentle motion"
+      music_prompt:
+        description: "Ambient music prompt"
+        required: false
+        default: "ethereal warm ambient sleep pad, soft cosmic synth drone, peaceful"
+      nature_prompt:
+        description: "Nature soundscape prompt"
+        required: false
+        default: "gentle night rain on forest leaves, soft distant stream"
+      frequencies:
+        description: "Frequency string (e.g. 3.2 Hz)"
+        required: false
+        default: "3.2 Hz"
+      row_id:
+        description: "Google Sheet row ID (optional)"
+        required: false
+        default: ""
+
+jobs:
+  produce-and-upload:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install ffmpeg & Python dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg fonts-dejavu-core
+          pip install --no-cache-dir -r requirements.txt
+          if [ -n "${{ secrets.GFLOW_PROFILE_B64 }}" ]; then
+            playwright install chromium --with-deps
+            mkdir -p ~/.local/share/gflow-cli
+            echo "${{ secrets.GFLOW_PROFILE_B64 }}" | base64 -d | tar -xzf - -C ~/.local/share/gflow-cli
+          fi
+
+      - name: Resolve job parameters
+        id: params
+        shell: python
+        run: |
+          import json, os
+          if "${{ github.event_name }}" == "repository_dispatch":
+              p = json.loads(r'''${{ toJSON(github.event.client_payload) }}''')
+          else:
+              p = json.loads(r'''${{ toJSON(github.event.inputs) }}''')
+          with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as f:
+              for k in ["title", "description", "tags", "duration", "thumb_text", "image_prompt", "video_prompt", "music_prompt", "nature_prompt", "frequencies", "row_id"]:
+                  val = str(p.get(k, "")).replace("\n", " ")
+                  f.write(f"JOB_{k.upper()}={val}\n")
+
+      - name: Generate 1 image, thumbnail, 10s video, and 3-layer audio
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          PEXELS_API_KEY: ${{ secrets.PEXELS_API_KEY }}
+          FREESOUND_API_KEY: ${{ secrets.FREESOUND_API_KEY }}
+          MODAL_WEBHOOK_URL: ${{ secrets.MODAL_WEBHOOK_URL }}
+        run: |
+          python scripts/generate_media.py \
+            --mode "${{ github.event.inputs.mode || 'gflow' }}" \
+            --title "$JOB_TITLE" \
+            --image-prompt "$JOB_IMAGE_PROMPT" \
+            --video-prompt "$JOB_VIDEO_PROMPT" \
+            --music-prompt "$JOB_MUSIC_PROMPT" \
+            --nature-prompt "$JOB_NATURE_PROMPT" \
+            --thumb-text "$JOB_THUMB_TEXT" \
+            --frequencies "$JOB_FREQUENCIES" \
+            --out-dir build
+
+      - name: Assemble full-length video via ffmpeg
+        run: |
+          python scripts/assemble_video.py \
+            --build-dir build \
+            --duration "${JOB_DURATION:-1h}" \
+            --out build/final.mp4
+
+      - name: Upload & schedule on YouTube
+        env:
+          YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
+          YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
+          YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
+          SHEET_WEBHOOK_URL: ${{ secrets.SHEET_WEBHOOK_URL }}
+        run: |
+          python scripts/youtube_upload.py \
+            --video build/final.mp4 \
+            --thumbnail build/thumbnail.jpg \
+            --title "$JOB_TITLE" \
+            --description "$JOB_DESCRIPTION" \
+            --tags "$JOB_TAGS" \
+            --schedule-hours 48 \
+            --row-id "$JOB_ROW_ID"

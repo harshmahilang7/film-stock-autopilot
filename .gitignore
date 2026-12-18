@@ -1,0 +1,9 @@
+build/
+demo_build/
+__pycache__/
+*.pyc
+*.tgz
+*.mp4
+*.wav
+*.m4a
+.env

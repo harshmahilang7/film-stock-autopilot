@@ -1,0 +1,497 @@
+"""100% Cloud $0 SleepTube-style media generator supporting 3 modes:
+
+1. stock     : Pexels 1080p/4K real nature/cosmic video + Freesound studio audio + binaural beats (No card)
+2. ai_motion : Crisp 1080p AI image + smooth ffmpeg motion (zero flicker) + musical pad/HF audio + binaural (No card)
+3. modal     : Modal ($30/mo free GPU) full-precision Wan 2.1 + Stable Audio Open 1.0 + binaural (Card verify)
+"""
+
+import argparse
+import os
+import re
+import subprocess
+import urllib.parse
+from pathlib import Path
+
+import numpy as np
+import requests
+from gradio_client import Client
+from PIL import Image, ImageDraw, ImageFont
+from scipy.io import wavfile
+
+
+def get_hf_client(space_id: str) -> Client:
+    """Create a Gradio Client using HF_TOKEN if available."""
+    token = os.environ.get("HF_TOKEN") or None
+    return Client(space_id, token=token) if token else Client(space_id)
+
+
+def parse_binaural_hz(text: str) -> tuple[float, float]:
+    """Return (carrier_hz, beat_hz) parsed from title or frequency spec."""
+    m = re.search(r"(\d+(?:\.\d+)?)\s*hz", text, flags=re.IGNORECASE)
+    beat = float(m.group(1)) if m else 3.2
+    if beat >= 100.0:
+        return beat, 3.2
+    if beat <= 4.5:
+        return 100.0, beat
+    if beat <= 14.0:
+        return 140.0, beat
+    return 160.0, min(beat, 40.0)
+
+
+def center_crop_16_9(img: Image.Image) -> Image.Image:
+    """Center-crop any image to 16:9 and resize cleanly to 1920x1080."""
+    img = img.convert("RGB")
+    target_ratio = 16 / 9
+    w, h = img.size
+    if w / h < target_ratio:
+        new_h = int(w / target_ratio)
+        top = (h - new_h) // 2
+        img = img.crop((0, top, w, top + new_h))
+    else:
+        new_w = int(h * target_ratio)
+        left = (w - new_w) // 2
+        img = img.crop((left, 0, left + new_w, h))
+    return img.resize((1920, 1080), Image.Resampling.LANCZOS)
+
+
+def generate_image(prompt: str, out_path: Path) -> None:
+    """Generate a clean watermark-free 1920x1080 image."""
+    full_prompt = f"{prompt}, wide 16:9 landscape, ultra detailed, cinematic lighting, peaceful"
+    try:
+        print("[image] Trying AP123/SDXL-Lightning (8-Step)...")
+        client = get_hf_client("AP123/SDXL-Lightning")
+        result = client.predict(full_prompt, "8-Step", api_name="/generate_image")
+        img_path = result[0] if isinstance(result, (list, tuple)) else result
+        if isinstance(img_path, dict) and "path" in img_path:
+            img_path = img_path["path"]
+        if img_path and os.path.exists(str(img_path)):
+            center_crop_16_9(Image.open(str(img_path))).save(out_path)
+            print("[image] Saved via AP123/SDXL-Lightning")
+            return
+    except Exception as exc:
+        print(f"[image] SDXL-Lightning skipped ({exc}), using Pollinations (cropped)...")
+
+    encoded = urllib.parse.quote(f"{prompt}, cinematic, peaceful, 16:9 widescreen, 4k")
+    resp = requests.get(
+        f"https://image.pollinations.ai/prompt/{encoded}?width=1280&height=780&nologo=true",
+        timeout=90,
+    )
+    resp.raise_for_status()
+    tmp = out_path.with_suffix(".tmp.jpg")
+    tmp.write_bytes(resp.content)
+    raw = Image.open(tmp).convert("RGB")
+    cropped = raw.crop((0, 0, raw.width, max(100, raw.height - 60)))
+    cropped.resize((1920, 1080), Image.Resampling.LANCZOS).save(out_path)
+    tmp.unlink(missing_ok=True)
+    print("[image] Saved clean watermark-free image")
+
+
+def make_white_logo(logo_black_path: Path, target_width: int = 215) -> Image.Image | None:
+    """Convert black transparent logo into pure white transparent logo."""
+    if not logo_black_path.exists():
+        return None
+    logo = Image.open(logo_black_path).convert("RGBA")
+    _, _, _, a = logo.split()
+    white = Image.merge("RGBA", (
+        Image.new("L", logo.size, 255),
+        Image.new("L", logo.size, 255),
+        Image.new("L", logo.size, 255),
+        a,
+    ))
+    ratio = target_width / white.width
+    return white.resize((target_width, int(white.height * ratio)), Image.Resampling.LANCZOS)
+
+
+def create_thumbnail(
+    base_image: Path, thumb_text: str, subtitle_text: str, logo_path: Path, out_path: Path
+) -> None:
+    """Create a 1280x720 YouTube thumbnail matching the Filmstock HD centered serif style."""
+    img = Image.open(base_image).convert("RGBA").resize((1280, 720), Image.Resampling.LANCZOS)
+    overlay = Image.new("RGBA", img.size, (0, 0, 0, 0))
+    draw = ImageDraw.Draw(overlay)
+
+    band_top, band_bottom, fade = 220, 500, 55
+    for y in range(band_top, band_bottom):
+        if y < band_top + fade:
+            alpha = int(125 * ((y - band_top) / fade))
+        elif y > band_bottom - fade:
+            alpha = int(125 * ((band_bottom - y) / fade))
+        else:
+            alpha = 125
+        draw.line([(0, y), (1280, y)], fill=(0, 0, 0, alpha))
+
+    img = Image.alpha_composite(img, overlay)
+    white_logo = make_white_logo(logo_path, target_width=215)
+    if white_logo:
+        img.alpha_composite(white_logo, dest=(1280 - white_logo.width - 28, 22))
+
+    img = img.convert("RGB")
+    draw = ImageDraw.Draw(img)
+
+    title_font = sub_font = None
+    for candidate in [
+        "/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf",
+        "C:/Windows/Fonts/georgia.ttf",
+        "C:/Windows/Fonts/times.ttf",
+    ]:
+        if os.path.exists(candidate):
+            title_font = ImageFont.truetype(candidate, 86)
+            sub_font = ImageFont.truetype(candidate, 36)
+            break
+    if title_font is None:
+        title_font = sub_font = ImageFont.load_default()
+
+    main_txt = thumb_text.strip()[:34]
+    sub_txt = subtitle_text.strip()[:46]
+
+    tb = draw.textbbox((0, 0), main_txt, font=title_font)
+    tw, th = tb[2] - tb[0], tb[3] - tb[1]
+    tx, ty = (1280 - tw) // 2, 325 - th // 2
+
+    draw.text((tx + 2, ty + 3), main_txt, font=title_font, fill=(0, 0, 0))
+    draw.text((tx, ty), main_txt, font=title_font, fill=(255, 255, 255))
+
+    if sub_txt:
+        sb = draw.textbbox((0, 0), sub_txt, font=sub_font)
+        sw = sb[2] - sb[0]
+        sx, sy = (1280 - sw) // 2, ty + th + 28
+        draw.text((sx + 2, sy + 2), sub_txt, font=sub_font, fill=(0, 0, 0))
+        draw.text((sx, sy), sub_txt, font=sub_font, fill=(240, 240, 240))
+
+    img.save(out_path, quality=94)
+    print(f"[thumb] Saved: {out_path}")
+
+
+def fetch_pexels_video(query: str, out_path: Path, base_image_out: Path) -> bool:
+    """Option 1: Fetch a real 1080p/4K landscape nature/cosmic video from Pexels API."""
+    api_key = os.environ.get("PEXELS_API_KEY")
+    if not api_key:
+        print("[stock] PEXELS_API_KEY not set.")
+        return False
+    try:
+        resp = requests.get(
+            "https://api.pexels.com/videos/search",
+            headers={"Authorization": api_key},
+            params={"query": query, "orientation": "landscape", "per_page": 5},
+            timeout=30,
+        )
+        resp.raise_for_status()
+        videos = resp.json().get("videos", [])
+        for v in videos:
+            files = sorted(
+                [f for f in v.get("video_files", []) if (f.get("width") or 0) >= 1280],
+                key=lambda x: x.get("width", 0),
+                reverse=True,
+            )
+            if files:
+                raw_mp4 = out_path.with_suffix(".raw.mp4")
+                raw_mp4.write_bytes(requests.get(files[0]["link"], timeout=90).content)
+                # Extract crisp frame for thumbnail + make seamless 10s 1080p30 ping-pong loop
+                subprocess.run(
+                    ["ffmpeg", "-y", "-i", str(raw_mp4), "-vframes", "1", str(base_image_out)],
+                    check=True,
+                )
+                subprocess.run(
+                    [
+                        "ffmpeg", "-y", "-i", str(raw_mp4),
+                        "-filter_complex",
+                        "[0:v]trim=0:5,setpts=PTS-STARTPTS,scale=1920:1080:force_original_aspect_ratio=increase,"
+                        "crop=1920:1080,fps=30,split[fwd][rev];[rev]reverse[r];"
+                        "[fwd][r]concat=n=2:v=1:a=0,format=yuv420p[v]",
+                        "-map", "[v]", "-t", "10", "-c:v", "libx264", "-preset", "medium", "-crf", "18", "-an",
+                        str(out_path),
+                    ],
+                    check=True,
+                )
+                raw_mp4.unlink(missing_ok=True)
+                print("[stock] Saved real 1080p Pexels loop")
+                return True
+    except Exception as exc:
+        print(f"[stock] Pexels failed ({exc})")
+    return False
+
+
+def generate_clean_motion_clip(base_image: Path, out_path: Path) -> None:
+    """Option 2B: Zero-flicker 1080p30 smooth breathing zoom from crisp AI image."""
+    print("[video] Generating clean 1080p30 zero-flicker motion clip...")
+    subprocess.run(
+        [
+            "ffmpeg", "-y", "-loop", "1", "-i", str(base_image),
+            "-filter_complex",
+            "[0:v]scale=2112:1188,setsar=1,"
+            "zoompan=z='1.0+0.035*sin(2*PI*on/300)':"
+            "x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':"
+            "d=300:s=1920x1080:fps=30,format=yuv420p[v]",
+            "-map", "[v]", "-t", "10",
+            "-c:v", "libx264", "-preset", "medium", "-crf", "17",
+            str(out_path),
+        ],
+        check=True,
+    )
+    print(f"[video] Saved clean 1080p clip: {out_path}")
+
+
+def generate_via_gflow(image_prompt: str, motion_prompt: str, base_image: Path, out_video: Path) -> bool:
+    """Primary: Google Flow via gflow-cli (nano2 + omni-1.2-flash + free 1080p upscale + watermark)."""
+    import shutil
+    try:
+        import watermark
+    except ImportError:
+        watermark = None
+
+    gflow_bin = shutil.which("gflow")
+    if not gflow_bin:
+        print("[gflow] gflow CLI not found on PATH.")
+        return False
+
+    try:
+        print("[gflow] Generating 16:9 image via nano2 (daily quota, 0 credits)...")
+        r_img = subprocess.run(
+            [gflow_bin, "image", "t2i", image_prompt, "--model", "nano2", "--aspect", "16:9", "--out-file", str(base_image), "--json"],
+            capture_output=True, text=True, timeout=600,
+        )
+        if r_img.returncode != 0 or not base_image.exists():
+            print(f"[gflow] Image failed (exit {r_img.returncode}): {(r_img.stderr or r_img.stdout)[-300:]}")
+            return False
+
+        if watermark:
+            watermark.clean_image(base_image)
+        Image.open(base_image).convert("RGB").resize((1920, 1080), Image.Resampling.LANCZOS).save(base_image)
+
+        print("[gflow] Generating 10s seamless video via omni-1.2-flash...")
+        cmd = [
+            gflow_bin, "video", "i2v",
+            "--initial-frame", str(base_image), "--end-frame", str(base_image),
+            motion_prompt, "--aspect", "16:9", "--model", "omni-1.2-flash",
+            "--duration", "10", "--resolution", "720p", "--max-credits", "50",
+            "--out-file", str(out_video), "--json",
+        ]
+        r_vid = subprocess.run(cmd, capture_output=True, text=True, timeout=1200)
+        vid_out = (r_vid.stderr or "") + (r_vid.stdout or "")
+        if r_vid.returncode in (11, 23, 28) and '"charged": "no"' in vid_out:
+            print("[gflow] Retrying with start-frame only...")
+            cmd_fb = [
+                gflow_bin, "video", "i2v",
+                "--initial-frame", str(base_image),
+                motion_prompt, "--aspect", "16:9", "--model", "omni-1.2-flash",
+                "--duration", "10", "--resolution", "720p", "--max-credits", "50",
+                "--out-file", str(out_video), "--json",
+            ]
+            r_vid = subprocess.run(cmd_fb, capture_output=True, text=True, timeout=1200)
+            vid_out = (r_vid.stderr or "") + (r_vid.stdout or "")
+
+        if r_vid.returncode != 0 or not out_video.exists():
+            print(f"[gflow] Video failed (exit {r_vid.returncode}): {vid_out[-300:]}")
+            return False
+
+        # Free 1080p upscale if media UUID is returned
+        m_uuid = re.search(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", vid_out)
+        if m_uuid:
+            print(f"[gflow] Upscaling {m_uuid.group(0)} to 1080p (free)...")
+            subprocess.run([gflow_bin, "video", "upscale", m_uuid.group(0), "--scale", "1080p"], capture_output=True, timeout=600)
+
+        if watermark:
+            watermark.clean_video(out_video)
+
+        # Ensure exact 1080p30 H.264 format
+        norm = out_video.with_suffix(".norm.mp4")
+        subprocess.run(
+            ["ffmpeg", "-y", "-i", str(out_video), "-vf", "scale=1920:1080:force_original_aspect_ratio=increase,crop=1920:1080,fps=30",
+             "-c:v", "libx264", "-preset", "medium", "-crf", "17", "-pix_fmt", "yuv420p", "-an", str(norm)],
+            check=True,
+        )
+        norm.replace(out_video)
+        print(f"[gflow] Saved 1080p Flow video: {out_video}")
+        return True
+    except Exception as exc:
+        print(f"[gflow] Error: {exc}")
+        return False
+
+
+def fetch_freesound_audio(query: str, out_wav: Path) -> bool:
+    """Option 1: Fetch real studio ambient/nature audio from Freesound.org API."""
+    api_key = os.environ.get("FREESOUND_API_KEY")
+    if not api_key:
+        return False
+    try:
+        resp = requests.get(
+            "https://freesound.org/apiv2/search/text/",
+            params={
+                "query": query,
+                "filter": "duration:[30 TO 300]",
+                "fields": "id,name,previews",
+                "token": api_key,
+            },
+            timeout=30,
+        )
+        resp.raise_for_status()
+        results = resp.json().get("results", [])
+        if results:
+            mp3_url = results[0]["previews"]["preview-hq-mp3"]
+            tmp_mp3 = out_wav.with_suffix(".mp3")
+            tmp_mp3.write_bytes(requests.get(mp3_url, timeout=60).content)
+            subprocess.run(
+                [
+                    "ffmpeg", "-y", "-i", str(tmp_mp3),
+                    "-filter_complex",
+                    "[0:a]aresample=44100,aformat=channel_layouts=stereo,"
+                    "afade=t=in:st=0:d=2,afade=t=out:st=58:d=2,atrim=0:60[a]",
+                    "-map", "[a]", str(out_wav),
+                ],
+                check=True,
+            )
+            tmp_mp3.unlink(missing_ok=True)
+            print(f"[audio-stock] Fetched Freesound track: {results[0]['name']}")
+            return True
+    except Exception as exc:
+        print(f"[audio-stock] Freesound failed ({exc})")
+    return False
+
+
+def try_stable_audio(prompt: str, out_wav: Path, duration: int = 45) -> bool:
+    """Try Stable Audio Open ZeroGPU Space (works best with HF_TOKEN)."""
+    try:
+        client = get_hf_client("artificialguybr/Stable-Audio-Open-Zero")
+        result = client.predict(prompt=prompt, seconds_total=duration, steps=100, cfg_scale=7, api_name="/predict")
+        audio_path = result[0] if isinstance(result, (list, tuple)) else result
+        if isinstance(audio_path, dict) and "path" in audio_path:
+            audio_path = audio_path["path"]
+        if audio_path and os.path.exists(str(audio_path)):
+            subprocess.run(
+                [
+                    "ffmpeg", "-y", "-i", str(audio_path),
+                    "-filter_complex",
+                    "[0:a]aresample=44100,aformat=channel_layouts=stereo,aloop=loop=1:size=44100*45,"
+                    "afade=t=in:st=0:d=2,afade=t=out:st=58:d=2,atrim=0:60[a]",
+                    "-map", "[a]", str(out_wav),
+                ],
+                check=True,
+            )
+            return True
+    except Exception as exc:
+        print(f"[audio-ai] Stable Audio skipped ({exc})")
+    return False
+
+
+def synthesize_musical_sleep_pad(
+    carrier_hz: float, beat_hz: float, out_wav: Path, include_bed: bool, duration_sec: int = 60, sr: int = 44100
+) -> None:
+    """Synthesize a warm, lush musical ambient chord pad + soft rain texture + subtle binaural beats."""
+    n = duration_sec * sr
+    t = np.linspace(0, duration_sec, n, endpoint=False, dtype=np.float64)
+
+    # Warm C-minor-9 / suspended ambient pad frequencies (snapped to integer cycles for seamless loop)
+    pad_freqs = [65.41, 98.00, 130.81, 146.83, 196.00, 293.66]
+    pad_l = np.zeros(n, dtype=np.float64)
+    pad_r = np.zeros(n, dtype=np.float64)
+    for idx, f in enumerate(pad_freqs):
+        f_snap = round(f * duration_sec) / duration_sec
+        detune = round((f * 1.003) * duration_sec) / duration_sec
+        swell = 0.5 + 0.5 * np.sin(2.0 * np.pi * ((idx + 1) / duration_sec) * t + idx)
+        pad_l += (0.12 / len(pad_freqs)) * swell * np.sin(2.0 * np.pi * f_snap * t)
+        pad_r += (0.12 / len(pad_freqs)) * swell * np.sin(2.0 * np.pi * detune * t)
+
+    # Subtle true stereo binaural beat tucked warmly underneath
+    f_l = round(carrier_hz * duration_sec) / duration_sec
+    f_r = round((carrier_hz + beat_hz) * duration_sec) / duration_sec
+    left = pad_l + 0.035 * np.sin(2.0 * np.pi * f_l * t)
+    right = pad_r + 0.035 * np.sin(2.0 * np.pi * f_r * t)
+
+    if include_bed:
+        rng = np.random.default_rng(108)
+        white = rng.standard_normal(n)
+        spec = np.fft.rfft(white)
+        freqs = np.fft.rfftfreq(n, d=1.0 / sr)
+        freqs[0] = 1.0
+        shaped = spec / (freqs ** 1.25)
+        shaped[freqs > 1800] *= 0.08
+        bed = np.fft.irfft(shaped, n=n)
+        bed = bed / (np.max(np.abs(bed)) + 1e-9) * 0.14
+        left += bed
+        right += np.roll(bed, sr // 3)
+
+    stereo = np.stack([left, right], axis=1)
+    pcm16 = (np.clip(stereo, -0.85, 0.85) * 32767.0).astype(np.int16)
+    wavfile.write(str(out_wav), sr, pcm16)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--mode", choices=["gflow", "stock", "ai_motion", "modal"], default="gflow")
+    parser.add_argument("--title", required=True)
+    parser.add_argument("--image-prompt", required=True)
+    parser.add_argument("--video-prompt", default="misty forest lake night")
+    parser.add_argument("--music-prompt", default="ethereal warm ambient sleep pad")
+    parser.add_argument("--nature-prompt", default="gentle night rain forest")
+    parser.add_argument("--thumb-text", default="432Hz Deep Sleep")
+    parser.add_argument("--thumb-subtitle", default="Calm Healing Forest")
+    parser.add_argument("--logo", default=str(Path(__file__).resolve().parent.parent / "assets" / "logo_black.png"))
+    parser.add_argument("--frequencies", default="")
+    parser.add_argument("--out-dir", default="build")
+    args = parser.parse_args()
+
+    out_dir = Path(args.out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    base_img = out_dir / "base.png"
+    thumb_img = out_dir / "thumbnail.jpg"
+    clip_vid = out_dir / "clip_10s.mp4"
+    audio_wav = out_dir / "audio_60s.wav"
+
+    if args.mode == "modal":
+        modal_url = os.environ["MODAL_WEBHOOK_URL"]
+        print(f"[modal] Calling {modal_url}...")
+        resp = requests.post(modal_url, json=vars(args), timeout=600)
+        resp.raise_for_status()
+        data = resp.json()
+        base_img.write_bytes(requests.get(data["image_url"], timeout=60).content)
+        clip_vid.write_bytes(requests.get(data["video_url"], timeout=120).content)
+        audio_wav.write_bytes(requests.get(data["audio_url"], timeout=120).content)
+        create_thumbnail(base_img, args.thumb_text, args.thumb_subtitle, Path(args.logo), thumb_img)
+        return
+
+    got_visuals = False
+    if args.mode == "gflow":
+        got_visuals = generate_via_gflow(args.image_prompt, args.video_prompt, base_img, clip_vid)
+    elif args.mode == "stock":
+        got_visuals = fetch_pexels_video(args.video_prompt, clip_vid, base_img)
+
+    if not got_visuals:
+        generate_image(args.image_prompt, base_img)
+        generate_clean_motion_clip(base_img, clip_vid)
+
+    create_thumbnail(base_img, args.thumb_text, args.thumb_subtitle, Path(args.logo), thumb_img)
+
+    # Audio layers
+    music_wav = out_dir / "layer_music.wav"
+    nature_wav = out_dir / "layer_nature.wav"
+    pad_wav = out_dir / "layer_pad.wav"
+
+    has_music = (args.mode == "stock" and fetch_freesound_audio(args.music_prompt, music_wav)) or try_stable_audio(args.music_prompt, music_wav)
+    has_nature = (args.mode == "stock" and fetch_freesound_audio(args.nature_prompt, nature_wav)) or try_stable_audio(args.nature_prompt, nature_wav)
+
+    carrier_hz, beat_hz = parse_binaural_hz(args.frequencies or args.title)
+    synthesize_musical_sleep_pad(carrier_hz, beat_hz, pad_wav, include_bed=(not has_nature))
+
+    inputs = ["-i", str(pad_wav)]
+    filter_parts = ["[0:a]volume=0.75[p]"]
+    mix_labels = ["[p]"]
+    idx = 1
+    if has_music:
+        inputs += ["-i", str(music_wav)]
+        filter_parts.append(f"[{idx}:a]volume=0.80[m]")
+        mix_labels.append("[m]")
+        idx += 1
+    if has_nature:
+        inputs += ["-i", str(nature_wav)]
+        filter_parts.append(f"[{idx}:a]volume=0.50[n]")
+        mix_labels.append("[n]")
+        idx += 1
+
+    mix_expr = "".join(mix_labels) + f"amix=inputs={len(mix_labels)}:duration=first:normalize=0,loudnorm=I=-18:TP=-1.5:LRA=11[out]"
+    filter_parts.append(mix_expr)
+    subprocess.run(["ffmpeg", "-y", *inputs, "-filter_complex", ";".join(filter_parts), "-map", "[out]", "-ar", "44100", str(audio_wav)], check=True)
+    print(f"[audio] Master ready ({args.mode}): {audio_wav}")
+
+
+if __name__ == "__main__":
+    main()
