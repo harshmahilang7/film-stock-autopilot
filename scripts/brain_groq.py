@@ -21,7 +21,7 @@ def generate_idea(api_key: str) -> dict:
         "https://api.groq.com/openai/v1/chat/completions",
         headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
         json={
-            "model": "llama-3.3-70b-versatile",
+            "model": "openai/gpt-oss-120b",
             "temperature": 0.85,
             "response_format": {"type": "json_object"},
             "messages": [
