@@ -66,19 +66,12 @@ def is_clip_corner_bright(clip: Path, width: int, threshold: float = 145.0) -> b
     return (sum(pixels) / max(1, len(pixels))) > threshold
 
 
-def make_transparent_card_overlay(width: int, height: int, logo_black: Path, label: str, out_png: Path) -> None:
-    """Create a transparent RGBA overlay with soft dark scrim + centered white logo + label."""
+def make_transparent_card_overlay(
+    width: int, height: int, logo_black: Path, top_label: str | None, bottom_label: str | None, out_png: Path
+) -> None:
+    """Create a transparent RGBA overlay matching cards.py: optional 'WELCOME TO' above logo, or 'Thank you for watching' below."""
     overlay = Image.new("RGBA", (width, height), (0, 0, 0, 95))
     draw = ImageDraw.Draw(overlay)
-
-    white = make_trimmed_white_logo(logo_black, target_width=int(width * 0.30))
-    if white:
-        lx = (width - white.width) // 2
-        ly = (height - white.height) // 2 - int(height * 0.05)
-        overlay.alpha_composite(white, dest=(lx, ly))
-        text_y = ly + white.height + int(height * 0.04)
-    else:
-        text_y = height // 2
 
     font = None
     for cand in [
@@ -87,15 +80,40 @@ def make_transparent_card_overlay(width: int, height: int, logo_black: Path, lab
         "C:/Windows/Fonts/times.ttf",
     ]:
         if os.path.exists(cand):
-            font = ImageFont.truetype(cand, int(height * 0.042))
+            font = ImageFont.truetype(cand, int(height * 0.036))
             break
     if font is None:
         font = ImageFont.load_default()
 
-    tb = draw.textbbox((0, 0), label, font=font)
-    tx = (width - (tb[2] - tb[0])) // 2
-    draw.text((tx + 2, text_y + 2), label, font=font, fill=(0, 0, 0, 200))
-    draw.text((tx, text_y), label, font=font, fill=(255, 255, 255, 255))
+    white = make_trimmed_white_logo(logo_black, target_width=int(width * 0.30))
+    if white:
+        lx = (width - white.width) // 2
+        ly = (height - white.height) // 2 + (int(height * 0.03) if top_label else -int(height * 0.03))
+        overlay.alpha_composite(white, dest=(lx, ly))
+    else:
+        ly, white = height // 2, None
+
+    if top_label:
+        tb = draw.textbbox((0, 0), top_label, font=font)
+        tw, th = tb[2] - tb[0], tb[3] - tb[1]
+        tx = (width - tw) // 2
+        ty = ly - th - int(height * 0.04)
+        line_y = ty + th // 2 + 2
+        line_w = int(width * 0.05)
+        gap = int(width * 0.015)
+        draw.line([(tx - gap - line_w, line_y), (tx - gap, line_y)], fill=(255, 255, 255, 190), width=2)
+        draw.line([(tx + tw + gap, line_y), (tx + tw + gap + line_w, line_y)], fill=(255, 255, 255, 190), width=2)
+        draw.text((tx + 2, ty + 2), top_label, font=font, fill=(0, 0, 0, 200))
+        draw.text((tx, ty), top_label, font=font, fill=(255, 255, 255, 255))
+
+    if bottom_label:
+        tb = draw.textbbox((0, 0), bottom_label, font=font)
+        tw = tb[2] - tb[0]
+        tx = (width - tw) // 2
+        ty = (ly + white.height if white else height // 2) + int(height * 0.04)
+        draw.text((tx + 2, ty + 2), bottom_label, font=font, fill=(0, 0, 0, 200))
+        draw.text((tx, ty), bottom_label, font=font, fill=(255, 255, 255, 255))
+
     overlay.save(out_png)
 
 
@@ -163,8 +181,8 @@ def main() -> None:
     intro_mp4, outro_mp4 = build_dir / "intro_5s.mp4", build_dir / "outro_5s.mp4"
     body_mp4 = build_dir / "clip_body_10s.mp4"
 
-    make_transparent_card_overlay(width, height, logo_path, "Welcome to Filmstock HD", intro_png)
-    make_transparent_card_overlay(width, height, logo_path, "Thank You for Watching", outro_png)
+    make_transparent_card_overlay(width, height, logo_path, "WELCOME TO", None, intro_png)
+    make_transparent_card_overlay(width, height, logo_path, None, "Thank you for watching", outro_png)
     render_transparent_card(clip, intro_png, 0.0, intro_mp4)
     render_transparent_card(clip, outro_png, 5.0, outro_mp4)
     render_body_with_corner_logo(clip, logo_path, width, body_mp4)
