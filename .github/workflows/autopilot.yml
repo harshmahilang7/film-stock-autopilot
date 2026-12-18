@@ -138,6 +138,9 @@ jobs:
           path: |
             build/final.mp4
             build/thumbnail.jpg
+            build/base.png
+            build/clip_10s.mp4
+            build/audio_60s.wav
           retention-days: 7
 
       - name: Upload & schedule on YouTube
