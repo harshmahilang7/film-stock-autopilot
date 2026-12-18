@@ -58,6 +58,8 @@ jobs:
   produce-and-upload:
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    env:
+      YT_READY: ${{ secrets.YT_REFRESH_TOKEN != '' }}
 
     steps:
       - name: Checkout repository
@@ -118,7 +120,17 @@ jobs:
             --duration "${JOB_DURATION:-1h}" \
             --out build/final.mp4
 
+      - name: Upload build artifacts for preview
+        uses: actions/upload-artifact@v4
+        with:
+          name: film-stock-video
+          path: |
+            build/final.mp4
+            build/thumbnail.jpg
+          retention-days: 7
+
       - name: Upload & schedule on YouTube
+        if: ${{ env.YT_READY == 'true' }}
         env:
           YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
           YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
