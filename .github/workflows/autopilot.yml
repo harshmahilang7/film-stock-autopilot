@@ -70,15 +70,24 @@ jobs:
         with:
           python-version: "3.11"
 
-      - name: Install ffmpeg & Python dependencies
+      - name: Install ffmpeg, Chrome, and Python dependencies
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GFLOW_ENC_KEY: ${{ secrets.GFLOW_ENC_KEY }}
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq ffmpeg fonts-dejavu-core
+          sudo apt-get install -y -qq ffmpeg fonts-dejavu-core xvfb
           pip install --no-cache-dir -r requirements.txt
-          if [ -n "${{ secrets.GFLOW_PROFILE_B64 }}" ]; then
+          if [ -n "$GFLOW_ENC_KEY" ]; then
+            wget -q https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb
+            sudo apt-get install -y -qq ./google-chrome-stable_current_amd64.deb
+            rm -f google-chrome-stable_current_amd64.deb
             playwright install chromium --with-deps
             mkdir -p ~/.local/share/gflow-cli
-            echo "${{ secrets.GFLOW_PROFILE_B64 }}" | base64 -d | tar -xzf - -C ~/.local/share/gflow-cli
+            gh release download gflow-session -p gflow_linux.tgz.enc -D /tmp
+            openssl enc -d -aes-256-cbc -pbkdf2 -in /tmp/gflow_linux.tgz.enc -out /tmp/gflow_linux.tgz -pass env:GFLOW_ENC_KEY
+            tar -xzf /tmp/gflow_linux.tgz -C ~/.local/share/gflow-cli
+            rm -f /tmp/gflow_linux.tgz.enc /tmp/gflow_linux.tgz
           fi
 
       - name: Resolve job parameters
@@ -104,7 +113,7 @@ jobs:
           FREESOUND_API_KEY: ${{ secrets.FREESOUND_API_KEY }}
           MODAL_WEBHOOK_URL: ${{ secrets.MODAL_WEBHOOK_URL }}
         run: |
-          python scripts/generate_media.py \
+          xvfb-run -a python scripts/generate_media.py \
             --mode "${{ github.event.inputs.mode || 'gflow' }}" \
             --title "$JOB_TITLE" \
             --image-prompt "$JOB_IMAGE_PROMPT" \
