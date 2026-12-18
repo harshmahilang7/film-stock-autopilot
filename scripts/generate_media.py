@@ -398,44 +398,84 @@ def try_stable_audio(prompt: str, out_wav: Path, duration: int = 45) -> bool:
 
 
 def synthesize_musical_sleep_pad(
-    carrier_hz: float, beat_hz: float, out_wav: Path, include_bed: bool, duration_sec: int = 60, sr: int = 44100
+    carrier_hz: float,
+    beat_hz: float,
+    out_wav: Path,
+    include_bed: bool,
+    nature_prompt: str = "",
+    duration_sec: int = 60,
+    sr: int = 44100,
 ) -> None:
-    """Synthesize a warm, lush musical ambient chord pad + soft rain texture + subtle binaural beats."""
+    """Synthesize a warm ambient chord pad + realistic rain/fireplace/water bed + subtle binaural."""
     n = duration_sec * sr
     t = np.linspace(0, duration_sec, n, endpoint=False, dtype=np.float64)
 
-    # Warm C-minor-9 / suspended ambient pad frequencies (snapped to integer cycles for seamless loop)
-    pad_freqs = [65.41, 98.00, 130.81, 146.83, 196.00, 293.66]
+    # Warm C-minor-9 ambient pad frequencies (snapped to integer cycles for seamless loop)
+    pad_freqs = [65.41, 98.00, 130.81, 146.83, 196.00]
     pad_l = np.zeros(n, dtype=np.float64)
     pad_r = np.zeros(n, dtype=np.float64)
     for idx, f in enumerate(pad_freqs):
         f_snap = round(f * duration_sec) / duration_sec
         detune = round((f * 1.003) * duration_sec) / duration_sec
         swell = 0.5 + 0.5 * np.sin(2.0 * np.pi * ((idx + 1) / duration_sec) * t + idx)
-        pad_l += (0.12 / len(pad_freqs)) * swell * np.sin(2.0 * np.pi * f_snap * t)
-        pad_r += (0.12 / len(pad_freqs)) * swell * np.sin(2.0 * np.pi * detune * t)
+        pad_l += (0.09 / len(pad_freqs)) * swell * np.sin(2.0 * np.pi * f_snap * t)
+        pad_r += (0.09 / len(pad_freqs)) * swell * np.sin(2.0 * np.pi * detune * t)
 
     # Subtle true stereo binaural beat tucked warmly underneath
     f_l = round(carrier_hz * duration_sec) / duration_sec
     f_r = round((carrier_hz + beat_hz) * duration_sec) / duration_sec
-    left = pad_l + 0.035 * np.sin(2.0 * np.pi * f_l * t)
-    right = pad_r + 0.035 * np.sin(2.0 * np.pi * f_r * t)
+    left = pad_l + 0.025 * np.sin(2.0 * np.pi * f_l * t)
+    right = pad_r + 0.025 * np.sin(2.0 * np.pi * f_r * t)
 
     if include_bed:
         rng = np.random.default_rng(108)
-        white = rng.standard_normal(n)
-        spec = np.fft.rfft(white)
-        freqs = np.fft.rfftfreq(n, d=1.0 / sr)
-        freqs[0] = 1.0
-        shaped = spec / (freqs ** 1.25)
-        shaped[freqs > 1800] *= 0.08
-        bed = np.fft.irfft(shaped, n=n)
-        bed = bed / (np.max(np.abs(bed)) + 1e-9) * 0.14
-        left += bed
-        right += np.roll(bed, sr // 3)
+        prompt_l = nature_prompt.lower()
+        is_rain = any(k in prompt_l for k in ("rain", "storm", "cabin", "drizzle"))
+        is_fire = any(k in prompt_l for k in ("fire", "fireplace", "hearth", "crackle"))
+
+        # Base stereo decorrelated steady rain / stream wash (band-shaped 250Hz - 5.5kHz)
+        def shaped_noise(seed_offset: int, power: float, hi_cut: float) -> np.ndarray:
+            local_rng = np.random.default_rng(108 + seed_offset)
+            spec = np.fft.rfft(local_rng.standard_normal(n))
+            freqs = np.fft.rfftfreq(n, d=1.0 / sr)
+            freqs[0] = 1.0
+            shaped = spec / (freqs ** power)
+            shaped[freqs < 120] *= 0.25
+            shaped[freqs > hi_cut] *= 0.12
+            sig = np.fft.irfft(shaped, n=n)
+            return sig / (np.max(np.abs(sig)) + 1e-9)
+
+        rain_l = shaped_noise(1, 0.72 if is_rain else 1.05, 5800 if is_rain else 2400)
+        rain_r = shaped_noise(2, 0.72 if is_rain else 1.05, 5800 if is_rain else 2400)
+        bed_gain = 0.26 if is_rain else 0.18
+        left += rain_l * bed_gain
+        right += rain_r * bed_gain
+
+        if is_rain:
+            # Individual raindrop patters on roof/window (short filtered impulses)
+            drop_len = int(0.018 * sr)
+            dt = np.linspace(0, 0.018, drop_len, endpoint=False)
+            num_drops = duration_sec * 42
+            for pos in rng.integers(0, n - drop_len, size=num_drops):
+                freq = rng.uniform(900, 3400)
+                amp = rng.uniform(0.02, 0.09)
+                pan = rng.uniform(0.15, 0.85)
+                drop = amp * np.exp(-dt * rng.uniform(180, 380)) * np.sin(2.0 * np.pi * freq * dt)
+                left[pos:pos + drop_len] += drop * (1.0 - pan)
+                right[pos:pos + drop_len] += drop * pan
+
+        if is_fire:
+            # Soft warm fireplace crackle pops
+            pop_len = int(0.012 * sr)
+            pt = np.linspace(0, 0.012, pop_len, endpoint=False)
+            for pos in rng.integers(0, n - pop_len, size=duration_sec * 5):
+                pop = rng.uniform(0.04, 0.13) * np.exp(-pt * 420) * rng.standard_normal(pop_len)
+                pan = rng.uniform(0.25, 0.75)
+                left[pos:pos + pop_len] += pop * (1.0 - pan)
+                right[pos:pos + pop_len] += pop * pan
 
     stereo = np.stack([left, right], axis=1)
-    pcm16 = (np.clip(stereo, -0.85, 0.85) * 32767.0).astype(np.int16)
+    pcm16 = (np.clip(stereo, -0.88, 0.88) * 32767.0).astype(np.int16)
     wavfile.write(str(out_wav), sr, pcm16)
 
 
@@ -494,7 +534,9 @@ def main() -> None:
     has_nature = (args.mode == "stock" and fetch_freesound_audio(args.nature_prompt, nature_wav)) or try_stable_audio(args.nature_prompt, nature_wav)
 
     carrier_hz, beat_hz = parse_binaural_hz(args.frequencies or args.title)
-    synthesize_musical_sleep_pad(carrier_hz, beat_hz, pad_wav, include_bed=(not has_nature))
+    synthesize_musical_sleep_pad(
+        carrier_hz, beat_hz, pad_wav, include_bed=(not has_nature), nature_prompt=f"{args.title} {args.nature_prompt}"
+    )
 
     inputs = ["-i", str(pad_wav)]
     filter_parts = ["[0:a]volume=0.75[p]"]
