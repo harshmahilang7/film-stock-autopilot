@@ -319,9 +319,9 @@ def generate_via_gflow(
         if watermark:
             watermark.clean_video(out_video)
 
-        # Overlay white Filmstock HD logo top-right & encode 1080p30 sized for up to 8h GitHub builds
+        # Overlay white Filmstock HD logo top-right & encode 2K (2560x1440) sized for 8h GitHub builds
         norm = out_video.with_suffix(".norm.mp4")
-        white_logo = make_white_logo(logo_path, target_width=215)
+        white_logo = make_white_logo(logo_path, target_width=285)
         if white_logo:
             logo_png = out_video.with_suffix(".logo.png")
             white_logo.save(logo_png)
@@ -329,23 +329,25 @@ def generate_via_gflow(
                 [
                     "ffmpeg", "-y", "-i", str(out_video), "-i", str(logo_png),
                     "-filter_complex",
-                    "[0:v]scale=1920:1080:force_original_aspect_ratio=increase,crop=1920:1080,fps=30[bg];"
-                    "[bg][1:v]overlay=W-w-32:26:format=auto,format=yuv420p[v]",
-                    "-map", "[v]", "-c:v", "libx264", "-preset", "medium", "-crf", "23",
-                    "-maxrate", "2200k", "-bufsize", "4400k", "-an", str(norm),
+                    "[0:v]scale=2560:1440:flags=lanczos:force_original_aspect_ratio=increase,"
+                    "crop=2560:1440,unsharp=5:5:0.35:5:5:0.0,fps=30[bg];"
+                    "[bg][1:v]overlay=W-w-42:34:format=auto,format=yuv420p[v]",
+                    "-map", "[v]", "-c:v", "libx264", "-preset", "medium", "-crf", "22",
+                    "-maxrate", "3000k", "-bufsize", "6000k", "-an", str(norm),
                 ],
                 check=True,
             )
             logo_png.unlink(missing_ok=True)
         else:
             subprocess.run(
-                ["ffmpeg", "-y", "-i", str(out_video), "-vf", "scale=1920:1080:force_original_aspect_ratio=increase,crop=1920:1080,fps=30",
-                 "-c:v", "libx264", "-preset", "medium", "-crf", "23", "-maxrate", "2200k", "-bufsize", "4400k",
+                ["ffmpeg", "-y", "-i", str(out_video),
+                 "-vf", "scale=2560:1440:flags=lanczos:force_original_aspect_ratio=increase,crop=2560:1440,unsharp=5:5:0.35:5:5:0.0,fps=30",
+                 "-c:v", "libx264", "-preset", "medium", "-crf", "22", "-maxrate", "3000k", "-bufsize", "6000k",
                  "-pix_fmt", "yuv420p", "-an", str(norm)],
                 check=True,
             )
         norm.replace(out_video)
-        print(f"[gflow] Saved 1080p Flow video with logo: {out_video}")
+        print(f"[gflow] Saved 2K (2560x1440) Flow video with logo: {out_video}")
         return True
     except Exception as exc:
         print(f"[gflow] Error: {exc}")
