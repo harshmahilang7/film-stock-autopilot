@@ -144,6 +144,7 @@ jobs:
             --out build/final.mp4
 
       - name: Upload build artifacts for preview
+        if: ${{ env.YT_READY != 'true' }}
         uses: actions/upload-artifact@v4
         with:
           name: film-stock-video
