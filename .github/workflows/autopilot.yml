@@ -144,7 +144,7 @@ jobs:
         run: |
           python scripts/assemble_video.py \
             --build-dir build \
-            --duration "${JOB_DURATION:-1h}" \
+            --duration "${JOB_DURATION:-8h}" \
             --out build/final.mp4
 
       - name: Upload build artifacts for preview
