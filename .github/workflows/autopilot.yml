@@ -13,9 +13,9 @@ on:
         required: true
         default: "gflow"
       title:
-        description: "YouTube Video Title"
-        required: true
-        default: "The DEEPEST Healing Sleep | 3.2Hz Delta Brain Waves | Cosmic Night Rain"
+        description: "YouTube Video Title (leave blank to let Groq AI Brain pick)"
+        required: false
+        default: ""
       description:
         description: "YouTube Description"
         required: false
@@ -108,8 +108,8 @@ jobs:
                   val = str(p.get(k, "")).replace("\n", " ")
                   f.write(f"JOB_{k.upper()}={val}\n")
 
-      - name: AI Brain (Groq + YouTube Analytics) for scheduled runs
-        if: ${{ github.event_name == 'schedule' && env.HAS_GROQ == 'true' }}
+      - name: AI Brain (Groq + YouTube Analytics)
+        if: ${{ (github.event_name == 'schedule' || inputs.title == '') && env.HAS_GROQ == 'true' }}
         env:
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
           GROQ_API_KEYS: ${{ secrets.GROQ_API_KEYS }}
