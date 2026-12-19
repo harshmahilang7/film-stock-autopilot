@@ -100,9 +100,9 @@ jobs:
         run: |
           import json, os
           if "${{ github.event_name }}" == "repository_dispatch":
-              p = json.loads(r'''${{ toJSON(github.event.client_payload) }}''')
+              p = json.loads(r'''${{ toJSON(github.event.client_payload) }}''') or {}
           else:
-              p = json.loads(r'''${{ toJSON(github.event.inputs) }}''')
+              p = json.loads(r'''${{ toJSON(github.event.inputs) }}''') or {}
           with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as f:
               for k in ["title", "description", "tags", "duration", "thumb_text", "image_prompt", "video_prompt", "music_prompt", "nature_prompt", "frequencies", "row_id"]:
                   val = str(p.get(k, "")).replace("\n", " ")
