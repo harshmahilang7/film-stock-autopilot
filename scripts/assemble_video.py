@@ -197,7 +197,7 @@ def render_body_with_corner_logo(
     if has_halo:
         inputs += ["-loop", "1", "-t", "10", "-i", str(halo_png)]
         filters.append(
-            f"[{idx}:v]format=rgba,scale=w='trunc(iw*(1+0.045*sin(2*PI*t/10))/2)*2':h=-1:eval=frame[halo];"
+            f"[{idx}:v]format=rgba,scale=w='trunc(iw*(1+0.075*sin(2*PI*t/10))/2)*2':h=-1:eval=frame[halo];"
             f"{cur}[halo]overlay=x='(W-w)/2':y='(H-h)/2':shortest=1:format=auto[bg]"
         )
         cur = "[bg]"

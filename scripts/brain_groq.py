@@ -148,8 +148,14 @@ def generate_idea(api_key: str, recent_titles: list[str], winners: list[dict]) -
                         "halo_color (hex color matching scene mood, e.g. '#D96BFF' purple, '#FFB347' warm amber, '#6EE7B7' emerald mint, or '#5CE1E6' cyan),\n"
                         "music_prompt (lush warm ambient synth pad / sleep music prompt),\n"
                         "nature_prompt (exact matching nature sounds ONLY if the scene has them: e.g. 'gentle rain and distant rolling thunder', 'ocean waves surf', 'waterfall stream', 'cozy fireplace crackle', otherwise 'calm night twilight ambience'),\n"
-                        "description (rich SEO YouTube description: hook in first 2 lines, science/benefits, 8-hour chapters 00:00:00 to 08:00:00, and 5 hashtags),\n"
-                        "tags (20-25 comma-separated high-search SEO tags)."
+                        "description (RICH, FULL-LENGTH 1500-2200 char SEO YouTube description with \\n line breaks: "
+                        "1) Compelling 2-line keyword-rich hook, "
+                        "2) Detailed benefits & brainwave science for sleep/insomnia/focus, "
+                        "3) How to listen (headphones vs speakers, room volume), "
+                        "4) Clean vertical 8-hour Chapters (00:00:00, 00:05:00, 02:00:00, 04:00:00, 06:00:00, 07:59:55), "
+                        "5) Search-optimized 'Ideal For:' keyword paragraph, "
+                        "6) 8-10 relevant hashtags at the bottom),\n"
+                        "tags (20-25 comma-separated high-search SEO tags, keeping total length around 400-460 chars)."
                     ),
                 },
             ],
@@ -191,7 +197,12 @@ if __name__ == "__main__":
                 "image_prompt", "video_prompt", "music_prompt", "nature_prompt", "frequencies",
                 "playlist_name", "audio_profile", "halo_style", "halo_color",
             ]:
-                val = str(idea.get(k, "")).replace("\n", " ")
-                if val:
+                val = str(idea.get(k, "")).strip()
+                if not val:
+                    continue
+                if "\n" in val:
+                    delim = f"EOF_{k.upper()}"
+                    f.write(f"JOB_{k.upper()}<<{delim}\n{val}\n{delim}\n")
+                else:
                     f.write(f"JOB_{k.upper()}={val}\n")
     print(json.dumps(idea, indent=2))

@@ -453,80 +453,90 @@ def try_stable_audio(prompt: str, out_wav: Path, duration: int = 45) -> bool:
     return False
 
 
-AUDIO_PROFILES = {
-    "deep_delta_space": {
-        "chords": [
-            [46.25, 92.50, 138.59, 185.00, 220.00, 277.18],   # F#m9
-            [73.42, 146.83, 185.00, 220.00, 277.18, 329.63],  # Dmaj7
-            [55.00, 110.00, 164.81, 207.65, 246.94, 329.63],  # Amaj7
-            [82.41, 164.81, 207.65, 246.94, 329.63, 369.99],  # Eadd9
+# Infinite Logical Music Theory Engine: 12 keys x 5 logical mood families x multiple progressions & timbres
+MOOD_FAMILIES = {
+    "deep_sleep": {
+        "progressions": [
+            [[0, 7, 12, 15, 19, 26], [8, 15, 20, 24, 27, 31], [3, 10, 15, 19, 22, 26], [10, 17, 22, 26, 29, 34]],
+            [[0, 7, 12, 14, 15, 19], [5, 12, 17, 20, 24, 26], [8, 15, 20, 24, 27, 31], [7, 14, 19, 22, 26, 29]],
+            [[0, 12, 15, 19, 22, 26], [10, 17, 22, 26, 29, 34], [8, 15, 20, 24, 27, 31], [5, 12, 17, 20, 24, 27]],
         ],
-        "harm2": 0.14, "shimmer": 0.05, "bell": 0.0, "breath_cycles": 4.0, "detune": 0.0022,
+        "harm2": 0.13, "shimmer": 0.04, "bell": 0.02, "breath_cycles": 4.0, "detune": 0.0022,
     },
-    "warm_cozy_felt": {
-        "chords": [
-            [73.42, 146.83, 174.61, 220.00, 261.63, 329.63],  # Dm9
-            [58.27, 116.54, 174.61, 220.00, 293.66, 349.23],  # Bbmaj7
-            [87.31, 174.61, 220.00, 261.63, 329.63, 392.00],  # Fmaj7
-            [65.41, 130.81, 196.00, 220.00, 261.63, 329.63],  # C6
+    "cozy_warm": {
+        "progressions": [
+            [[0, 7, 12, 16, 19, 23], [9, 16, 21, 24, 28, 31], [5, 12, 17, 21, 24, 28], [7, 14, 19, 23, 26, 31]],
+            [[2, 9, 14, 17, 21, 24], [7, 14, 19, 23, 26, 29], [0, 7, 12, 16, 19, 26], [9, 16, 21, 24, 28, 33]],
+            [[0, 12, 16, 19, 26, 28], [5, 12, 17, 21, 24, 28], [2, 9, 14, 17, 21, 26], [7, 14, 19, 21, 26, 28]],
         ],
-        "harm2": 0.22, "shimmer": 0.03, "bell": 0.06, "breath_cycles": 6.0, "detune": 0.0030,
+        "harm2": 0.21, "shimmer": 0.03, "bell": 0.06, "breath_cycles": 6.0, "detune": 0.0030,
     },
-    "rainy_neon_chill": {
-        "chords": [
-            [82.41, 164.81, 196.00, 246.94, 293.66, 369.99],  # Em9
-            [65.41, 130.81, 196.00, 246.94, 329.63, 392.00],  # Cmaj7
-            [98.00, 196.00, 246.94, 293.66, 369.99, 440.00],  # Gmaj7
-            [73.42, 146.83, 220.00, 246.94, 293.66, 369.99],  # D6
+    "rainy_chill": {
+        "progressions": [
+            [[0, 7, 12, 15, 19, 26], [5, 12, 17, 21, 24, 28], [10, 17, 22, 26, 29, 34], [0, 7, 12, 15, 19, 22]],
+            [[0, 12, 15, 19, 22, 26], [8, 15, 20, 24, 27, 31], [5, 12, 17, 20, 24, 29], [7, 14, 19, 22, 26, 29]],
+            [[2, 9, 14, 17, 21, 26], [0, 7, 12, 15, 19, 22], [10, 17, 22, 26, 29, 33], [7, 14, 19, 22, 26, 31]],
         ],
-        "harm2": 0.18, "shimmer": 0.07, "bell": 0.04, "breath_cycles": 5.0, "detune": 0.0035,
+        "harm2": 0.17, "shimmer": 0.07, "bell": 0.04, "breath_cycles": 5.0, "detune": 0.0034,
     },
-    "ethereal_theta_dream": {
-        "chords": [
-            [55.00, 110.00, 164.81, 220.00, 261.63, 329.63],  # Am9
-            [87.31, 174.61, 220.00, 261.63, 329.63, 392.00],  # Fmaj7
-            [65.41, 130.81, 196.00, 246.94, 329.63, 392.00],  # Cmaj7
-            [98.00, 196.00, 261.63, 293.66, 392.00, 440.00],  # Gsus4
+    "lucid_dream": {
+        "progressions": [
+            [[0, 7, 12, 16, 23, 26], [2, 9, 14, 18, 21, 26], [9, 16, 21, 24, 28, 31], [7, 14, 19, 24, 26, 31]],
+            [[0, 12, 19, 24, 26, 31], [8, 15, 20, 24, 27, 32], [3, 10, 15, 19, 22, 27], [10, 17, 22, 26, 29, 34]],
+            [[0, 7, 12, 17, 19, 26], [5, 12, 17, 21, 24, 28], [7, 14, 19, 23, 26, 31], [9, 16, 21, 24, 28, 33]],
         ],
-        "harm2": 0.12, "shimmer": 0.11, "bell": 0.05, "breath_cycles": 6.0, "detune": 0.0028,
+        "harm2": 0.11, "shimmer": 0.11, "bell": 0.05, "breath_cycles": 6.0, "detune": 0.0028,
     },
-    "healing_solfeggio": {
-        "chords": [
-            [98.00, 196.00, 246.94, 293.66, 369.99, 440.00],  # Gmaj9
-            [82.41, 164.81, 196.00, 246.94, 293.66, 392.00],  # Em7
-            [65.41, 130.81, 196.00, 246.94, 293.66, 392.00],  # Cmaj9
-            [73.42, 146.83, 220.00, 246.94, 293.66, 369.99],  # D6
+    "healing_zen": {
+        "progressions": [
+            [[0, 7, 12, 16, 19, 26], [5, 12, 17, 21, 24, 28], [7, 14, 19, 24, 26, 31], [0, 7, 12, 16, 19, 24]],
+            [[0, 12, 16, 19, 23, 26], [9, 16, 21, 24, 28, 31], [5, 12, 17, 21, 24, 28], [2, 9, 14, 17, 21, 26]],
+            [[0, 7, 14, 19, 24, 28], [5, 12, 19, 24, 29, 33], [7, 14, 21, 26, 31, 35], [0, 7, 14, 19, 24, 26]],
         ],
-        "harm2": 0.10, "shimmer": 0.09, "bell": 0.11, "breath_cycles": 5.0, "detune": 0.0018,
-    },
-    "ocean_drift": {
-        "chords": [
-            [77.78, 155.56, 196.00, 233.08, 293.66, 349.23],  # Ebmaj9
-            [65.41, 130.81, 155.56, 196.00, 233.08, 293.66],  # Cm9
-            [51.91, 103.83, 155.56, 196.00, 246.94, 311.13],  # Abmaj7
-            [58.27, 116.54, 174.61, 207.65, 233.08, 293.66],  # Bb6
-        ],
-        "harm2": 0.16, "shimmer": 0.06, "bell": 0.02, "breath_cycles": 6.0, "detune": 0.0025,
+        "harm2": 0.09, "shimmer": 0.09, "bell": 0.11, "breath_cycles": 5.0, "detune": 0.0018,
     },
 }
 
 
-def select_audio_profile(profile_hint: str, context_text: str) -> str:
-    """Pick one of the 6 distinct acoustic profiles from hint or scene keywords."""
-    if profile_hint in AUDIO_PROFILES:
+def select_mood_family(profile_hint: str, context_text: str) -> str:
+    """Logically select mood family from hint or scene keywords (never mismatched)."""
+    if profile_hint in MOOD_FAMILIES:
         return profile_hint
     txt = context_text.lower()
     if any(k in txt for k in ("432", "528", "zen", "temple", "healing", "chakra", "singing")):
-        return "healing_solfeggio"
-    if any(k in txt for k in ("ocean", "sea", "boat", "waves", "surf", "beach", "coastal")):
-        return "ocean_drift"
-    if any(k in txt for k in ("theta", "lucid", "aurora", "lavender", "dream", "bloom")):
-        return "ethereal_theta_dream"
-    if any(k in txt for k in ("car", "neon", "city", "storm", "thunder", "rainy days")):
-        return "rainy_neon_chill"
+        return "healing_zen"
+    if any(k in txt for k in ("theta", "lucid", "aurora", "lavender", "dream", "bloom", "nebula")):
+        return "lucid_dream"
+    if any(k in txt for k in ("car", "neon", "city", "storm", "thunder", "rainy days", "rain")):
+        return "rainy_chill"
     if any(k in txt for k in ("cabin", "fireplace", "autumn", "bedroom", "cozy", "embers", "winter")):
-        return "warm_cozy_felt"
-    return "deep_delta_space"
+        return "cozy_warm"
+    return "deep_sleep"
+
+
+def build_infinite_chords(seed_text: str, mood_name: str, ref_a4: float = 440.0) -> tuple[list[list[float]], dict]:
+    """Procedurally generate a unique, consonant 4-chord progression from 12 keys x mood progressions."""
+    import hashlib
+    digest = hashlib.sha256(seed_text.encode("utf-8")).digest()
+    mood = MOOD_FAMILIES[mood_name]
+
+    # Pick one of 12 musical root keys (MIDI 33=A1 .. 44=G#2)
+    root_midi = 33 + (digest[0] % 12)
+    prog_idx = digest[1] % len(mood["progressions"])
+    rotate = digest[2] % 4
+    raw_prog = mood["progressions"][prog_idx]
+    prog = raw_prog[rotate:] + raw_prog[:rotate]
+
+    # Slight logical variation in harmonic warmth & breath rate per video
+    params = dict(mood)
+    params["harm2"] = max(0.06, mood["harm2"] + ((digest[3] % 7) - 3) * 0.015)
+    params["shimmer"] = max(0.02, mood["shimmer"] + ((digest[4] % 5) - 2) * 0.012)
+    params["breath_cycles"] = float(max(4, min(8, int(mood["breath_cycles"]) + ((digest[5] % 3) - 1))))
+
+    chords = []
+    for intervals in prog:
+        chords.append([ref_a4 * (2.0 ** ((root_midi + iv - 69) / 12.0)) for iv in intervals])
+    return chords, params
 
 
 def synthesize_musical_sleep_pad(
@@ -539,15 +549,15 @@ def synthesize_musical_sleep_pad(
     duration_sec: int = 60,
     sr: int = 44100,
 ) -> None:
-    """Synthesize a lush SleepTube-style evolving 4-chord ambient synth pad + nature bed + binaural beats."""
-    prof_name = select_audio_profile(audio_profile, nature_prompt)
-    prof = AUDIO_PROFILES[prof_name]
-    print(f"[audio-synth] Using acoustic profile: {prof_name} (beat={beat_hz}Hz)")
+    """Synthesize an infinite-variety, logically-matched SleepTube-style evolving synth + nature + binaural."""
+    mood_name = select_mood_family(audio_profile, nature_prompt)
+    ref_a4 = 432.0 if "432" in nature_prompt else 440.0
+    chords, prof = build_infinite_chords(f"{nature_prompt}|{audio_profile}|{beat_hz}", mood_name, ref_a4=ref_a4)
+    print(f"[audio-synth] Mood={mood_name} | Ref={ref_a4}Hz | Beat={beat_hz}Hz | Root~={chords[0][0]:.1f}Hz")
 
     n = duration_sec * sr
     t = np.linspace(0, duration_sec, n, endpoint=False, dtype=np.float64)
 
-    chords = prof["chords"]
     harm2 = prof["harm2"]
     shimmer_amt = prof["shimmer"]
     bell_amt = prof["bell"]

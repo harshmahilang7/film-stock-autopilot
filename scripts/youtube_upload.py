@@ -84,7 +84,19 @@ def main() -> None:
         datetime.now(timezone.utc) + timedelta(hours=args.schedule_hours)
     ).strftime("%Y-%m-%dT%H:%M:%SZ")
 
-    tags_list = [t.strip() for t in args.tags.split(",") if t.strip()][:25]
+    # YouTube Data API enforces a 500-char total limit across all tags
+    tags_list = []
+    total_chars = 0
+    for raw_tag in args.tags.split(","):
+        t = raw_tag.strip()
+        if not t or t.lower() in {x.lower() for x in tags_list}:
+            continue
+        add_len = len(t) + (2 if " " in t else 0) + 1
+        if total_chars + add_len > 470:
+            break
+        tags_list.append(t)
+        total_chars += add_len
+    print(f"[youtube] Applying {len(tags_list)} tags ({total_chars} chars) | Playlist='{args.playlist}'")
 
     body = {
         "snippet": {
