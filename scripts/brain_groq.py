@@ -165,9 +165,14 @@ def generate_idea(api_key: str, recent_titles: list[str], winners: list[dict]) -
     resp.raise_for_status()
     idea = json.loads(resp.json()["choices"][0]["message"]["content"])
 
-    # Common-sense guard: never put a neon breathing circle on raw nature/fireplace/waterfall scenes
+    # Strict rule: ONLY apply glowing breathing circle on dark stylized digital-art / illustration scenes
     scene_txt = f"{idea.get('title', '')} {idea.get('image_prompt', '')}".lower()
-    if any(k in scene_txt for k in ("waterfall", "fireplace", "hearth", "cabin", "forest", "stream", "river", "temple", "rainy window")):
+    is_illustrated = any(k in scene_txt for k in ("digital art", "illustration", "illustrated", "lo-fi", "lofi", "stylized"))
+    is_realistic = any(k in scene_txt for k in (
+        "photorealistic", "35mm", "dslr", "photograph", "cinema camera",
+        "waterfall", "fireplace", "hearth", "cabin", "forest", "stream", "river", "temple",
+    ))
+    if not is_illustrated or is_realistic:
         idea["halo_style"] = "none"
     return idea
 
