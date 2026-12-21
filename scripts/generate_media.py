@@ -149,29 +149,48 @@ def parse_hex_color(color_hex: str, default: tuple[int, int, int] = (217, 107, 2
 
 
 def draw_glowing_halo(img: Image.Image, color_hex: str, style: str) -> Image.Image:
-    """Composite a crisp SleepTube-style glowing neon halo ring behind thumbnail text."""
+    """Composite a rich multi-pass SleepTube-style neon halo ring behind thumbnail text."""
     if style == "none":
         return img
     r, g, b = parse_hex_color(color_hex)
     w, h = img.size
-    glow = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-    dg = ImageDraw.Draw(glow)
     cx, cy = w // 2, h // 2
     rad = int(h * 0.34)
-    dg.ellipse((cx - rad, cy - rad, cx + rad, cy + rad), outline=(r, g, b, 210), width=14)
+
+    flare = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    df = ImageDraw.Draw(flare)
+    fr = int(rad * 0.72)
+    df.ellipse((cx - fr, cy - fr, cx + fr, cy + fr), fill=(r, g, b, 50))
+    flare = flare.filter(ImageFilter.GaussianBlur(radius=65))
+
+    aura = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    da = ImageDraw.Draw(aura)
+    da.ellipse((cx - rad, cy - rad, cx + rad, cy + rad), outline=(r, g, b, 175), width=28)
     if style == "double_halo":
-        rad2 = int(h * 0.27)
-        dg.ellipse((cx - rad2, cy - rad2, cx + rad2, cy + rad2), outline=(r, g, b, 130), width=6)
-    glow = glow.filter(ImageFilter.GaussianBlur(radius=14))
+        rad2 = int(rad * 0.78)
+        da.ellipse((cx - rad2, cy - rad2, cx + rad2, cy + rad2), outline=(r, g, b, 110), width=16)
+    aura = aura.filter(ImageFilter.GaussianBlur(radius=32))
+
+    bloom = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    db = ImageDraw.Draw(bloom)
+    db.ellipse((cx - rad, cy - rad, cx + rad, cy + rad), outline=(r, g, b, 235), width=14)
+    if style == "double_halo":
+        rad2 = int(rad * 0.78)
+        db.ellipse((cx - rad2, cy - rad2, cx + rad2, cy + rad2), outline=(r, g, b, 165), width=8)
+    bloom = bloom.filter(ImageFilter.GaussianBlur(radius=11))
 
     core = Image.new("RGBA", (w, h), (0, 0, 0, 0))
     dc = ImageDraw.Draw(core)
-    dc.ellipse((cx - rad, cy - rad, cx + rad, cy + rad), outline=(255, 255, 255, 220), width=4)
+    cr, cg, cb = (min(255, r + 150), min(255, g + 150), min(255, b + 150))
+    dc.ellipse((cx - rad, cy - rad, cx + rad, cy + rad), outline=(cr, cg, cb, 240), width=5)
     if style == "double_halo":
-        rad2 = int(h * 0.27)
-        dc.ellipse((cx - rad2, cy - rad2, cx + rad2, cy + rad2), outline=(255, 255, 255, 140), width=2)
+        rad2 = int(rad * 0.78)
+        dc.ellipse((cx - rad2, cy - rad2, cx + rad2, cy + rad2), outline=(cr, cg, cb, 170), width=3)
+    core = core.filter(ImageFilter.GaussianBlur(radius=1.2))
 
-    img = Image.alpha_composite(img, glow)
+    img = Image.alpha_composite(img, flare)
+    img = Image.alpha_composite(img, aura)
+    img = Image.alpha_composite(img, bloom)
     return Image.alpha_composite(img, core)
 
 

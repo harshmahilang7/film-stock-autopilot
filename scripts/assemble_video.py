@@ -135,38 +135,79 @@ def render_transparent_card(clip: Path, overlay_png: Path, start_sec: float, out
     )
 
 
-def make_glowing_halo_png(height: int, color_hex: str, style: str, out_png: Path) -> bool:
-    """Create a square RGBA glowing SleepTube-style breathing circle PNG."""
+def make_glowing_halo_frame(size: int, rad: float, color_rgb: tuple[int, int, int], style: str) -> Image.Image:
+    """Render one anti-aliased multi-pass neon glowing SleepTube-style halo frame."""
+    r, g, b = color_rgb
+    cx = cy = size / 2.0
+
+    # Layer 1: Soft radial horizon/center glow flare
+    flare = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    df = ImageDraw.Draw(flare)
+    fr = rad * 0.72
+    df.ellipse((cx - fr, cy - fr, cx + fr, cy + fr), fill=(r, g, b, 52))
+    flare = flare.filter(ImageFilter.GaussianBlur(radius=max(30, int(size * 0.11))))
+
+    # Layer 2: Wide dreamy outer neon aura
+    aura = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    da = ImageDraw.Draw(aura)
+    da.ellipse((cx - rad, cy - rad, cx + rad, cy + rad), outline=(r, g, b, 175), width=max(18, int(size * 0.042)))
+    if style == "double_halo":
+        rad2 = rad * 0.78
+        da.ellipse((cx - rad2, cy - rad2, cx + rad2, cy + rad2), outline=(r, g, b, 110), width=max(10, int(size * 0.022)))
+    aura = aura.filter(ImageFilter.GaussianBlur(radius=max(24, int(size * 0.055))))
+
+    # Layer 3: Mid neon bloom
+    bloom = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    db = ImageDraw.Draw(bloom)
+    db.ellipse((cx - rad, cy - rad, cx + rad, cy + rad), outline=(r, g, b, 235), width=max(10, int(size * 0.020)))
+    if style == "double_halo":
+        rad2 = rad * 0.78
+        db.ellipse((cx - rad2, cy - rad2, cx + rad2, cy + rad2), outline=(r, g, b, 165), width=max(6, int(size * 0.012)))
+    bloom = bloom.filter(ImageFilter.GaussianBlur(radius=max(8, int(size * 0.018))))
+
+    # Layer 4: Soft luminous pale-tinted core (never harsh pixel wireframe)
+    core = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    dc = ImageDraw.Draw(core)
+    cr, cg, cb = (min(255, r + 150), min(255, g + 150), min(255, b + 150))
+    dc.ellipse((cx - rad, cy - rad, cx + rad, cy + rad), outline=(cr, cg, cb, 240), width=max(4, int(size * 0.007)))
+    if style == "double_halo":
+        rad2 = rad * 0.78
+        dc.ellipse((cx - rad2, cy - rad2, cx + rad2, cy + rad2), outline=(cr, cg, cb, 170), width=max(3, int(size * 0.004)))
+    core = core.filter(ImageFilter.GaussianBlur(radius=1.4))
+
+    out = Image.alpha_composite(flare, aura)
+    out = Image.alpha_composite(out, bloom)
+    return Image.alpha_composite(out, core)
+
+
+def make_breathing_halo_sequence(height: int, color_hex: str, style: str, seq_dir: Path, num_frames: int = 300) -> bool:
+    """Pre-render 300 jitter-free, multi-pass neon breathing halo PNGs for a 10s 30fps loop."""
+    import math
     if style == "none":
         return False
     h_str = (color_hex or "").strip().lstrip("#")
-    r, g, b = (217, 107, 255)
+    rgb = (217, 107, 255)
     if len(h_str) == 6:
         try:
-            r, g, b = (int(h_str[0:2], 16), int(h_str[2:4], 16), int(h_str[4:6], 16))
+            rgb = (int(h_str[0:2], 16), int(h_str[2:4], 16), int(h_str[4:6], 16))
         except ValueError:
             pass
 
-    size = int(height * 0.78)
-    cx = cy = size // 2
-    rad = int(size * 0.39)
+    seq_dir.mkdir(parents=True, exist_ok=True)
+    size = int(height * 0.84)
+    base_rad = size * 0.35
 
-    glow = Image.new("RGBA", (size, size), (0, 0, 0, 0))
-    dg = ImageDraw.Draw(glow)
-    dg.ellipse((cx - rad, cy - rad, cx + rad, cy + rad), outline=(r, g, b, 210), width=max(10, int(height * 0.014)))
-    if style == "double_halo":
-        rad2 = int(size * 0.31)
-        dg.ellipse((cx - rad2, cy - rad2, cx + rad2, cy + rad2), outline=(r, g, b, 135), width=max(6, int(height * 0.008)))
-    glow = glow.filter(ImageFilter.GaussianBlur(radius=max(10, int(height * 0.014))))
+    # Render first 150 frames (half-cycle) and mirror for seamless 300-frame breathing loop
+    half = num_frames // 2
+    for i in range(half + 1):
+        phase = math.sin(2.0 * math.pi * i / num_frames)
+        rad = base_rad * (1.0 + 0.045 * phase)
+        frame = make_glowing_halo_frame(size, rad, rgb, style)
+        frame.save(seq_dir / f"h_{i:04d}.png")
 
-    core = Image.new("RGBA", (size, size), (0, 0, 0, 0))
-    dc = ImageDraw.Draw(core)
-    dc.ellipse((cx - rad, cy - rad, cx + rad, cy + rad), outline=(255, 255, 255, 225), width=max(3, int(height * 0.004)))
-    if style == "double_halo":
-        rad2 = int(size * 0.31)
-        dc.ellipse((cx - rad2, cy - rad2, cx + rad2, cy + rad2), outline=(255, 255, 255, 145), width=max(2, int(height * 0.0025)))
-
-    Image.alpha_composite(glow, core).save(out_png)
+    for i in range(half + 1, num_frames):
+        mirror_i = num_frames - i
+        (seq_dir / f"h_{i:04d}.png").write_bytes((seq_dir / f"h_{mirror_i:04d}.png").read_bytes())
     return True
 
 
@@ -179,11 +220,12 @@ def render_body_with_corner_logo(
     halo_style: str = "single_pulse",
     halo_color: str = "#D96BFF",
 ) -> None:
-    """Overlay breathing SleepTube-style glowing halo (optional) + auto-contrasted top-right logo."""
+    """Overlay SleepTube dreamy bloom/vignette/hue-drift + smooth neon breathing halo + top-right logo."""
+    import shutil
     use_dark = is_clip_corner_bright(clip, width)
     logo_img = make_trimmed_white_logo(logo_black, target_width=int(width * 0.115), dark=use_dark)
-    halo_png = out_mp4.with_suffix(".halo.png")
-    has_halo = make_glowing_halo_png(height, halo_color, halo_style, halo_png)
+    seq_dir = out_mp4.parent / "_halo_seq"
+    has_halo = make_breathing_halo_sequence(height, halo_color, halo_style, seq_dir, num_frames=300)
 
     if not logo_img and not has_halo:
         out_mp4.write_bytes(clip.read_bytes())
@@ -195,12 +237,18 @@ def render_body_with_corner_logo(
     idx = 1
 
     if has_halo:
-        inputs += ["-loop", "1", "-t", "10", "-i", str(halo_png)]
+        # Dreamy SleepTube background treatment: soft screen-bloom + gentle color drift + dark edge vignette
         filters.append(
-            f"[{idx}:v]format=rgba,scale=w='trunc(iw*(1+0.075*sin(2*PI*t/10))/2)*2':h=-1:eval=frame[halo];"
-            f"{cur}[halo]overlay=x='(W-w)/2':y='(H-h)/2':shortest=1:format=auto[bg]"
+            f"{cur}split[bg_raw][bg_blur_in];"
+            f"[bg_blur_in]gblur=sigma=14[bg_blur];"
+            f"[bg_raw][bg_blur]blend=all_mode=screen:all_opacity=0.22,"
+            f"hue=h='8*sin(2*PI*t/10)':s=1.08,"
+            f"vignette=angle=PI/4[bg_dreamy]"
         )
-        cur = "[bg]"
+        cur = "[bg_dreamy]"
+        inputs += ["-framerate", "30", "-i", str(seq_dir / "h_%04d.png")]
+        filters.append(f"{cur}[{idx}:v]overlay=x='(W-w)/2':y='(H-h)/2':shortest=1:format=auto[bg_halo]")
+        cur = "[bg_halo]"
         idx += 1
 
     logo_png = out_mp4.with_suffix(".corner.png")
@@ -223,7 +271,7 @@ def render_body_with_corner_logo(
         check=True,
     )
     logo_png.unlink(missing_ok=True)
-    halo_png.unlink(missing_ok=True)
+    shutil.rmtree(seq_dir, ignore_errors=True)
 
 
 def main() -> None:
