@@ -207,6 +207,8 @@ if __name__ == "__main__":
                 "image_prompt", "video_prompt", "music_prompt", "nature_prompt", "frequencies",
                 "playlist_name", "audio_profile", "halo_style", "halo_color",
             ]:
+                if k == "duration" and os.environ.get("JOB_DURATION"):
+                    continue
                 val = str(idea.get(k, "")).strip()
                 if not val:
                     continue
