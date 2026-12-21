@@ -97,20 +97,20 @@ def fetch_youtube_trends(seed: str) -> list[str]:
 def generate_idea(api_key: str, recent_titles: list[str], winners: list[dict]) -> dict:
     """Call Groq openai/gpt-oss-120b with Analytics + History + Trends to pick the best new 8h idea."""
     seeds = [
+        "back to sleep fall asleep fast delta waves",
+        "rainy days night car windshield city rain sleep",
+        "cozy autumn bedroom window string lights sleep",
+        "theta dreamscape 6hz lucid dreaming sleep",
+        "retro neon twilight skyline binaural beats sleep",
+        "starry night ocean rowboat delta waves sleep",
+        "cozy winter cabin fireplace embers sleep music",
         "8 hours rain distant thunder sleep sound",
-        "back to sleep deep delta waves midnight",
-        "theta dreamscape lucid dreaming 6hz sleep",
-        "waterfall white noise sleep",
         "aurora borealis arctic lake delta waves",
         "bioluminescent forest fireflies night sleep",
-        "deep ocean waves underwater calm sleep",
         "528hz healing frequency zen temple rain",
         "432hz deep healing sleep music",
-        "10hz alpha waves forest focus",
-        "35hz gamma waves study music",
-        "cozy cabin fireplace winter rain 8 hours",
-        "insomnia relief lavender twilight binaural beats sleep",
-        "glowing violet horizon calm night delta waves sleep",
+        "10hz alpha waves forest water calm focus",
+        "stop overthinking deep chill insomnia relief sleep",
     ]
     seed = random.choice(seeds)
     trends = fetch_youtube_trends(seed)
@@ -141,8 +141,11 @@ def generate_idea(api_key: str, recent_titles: list[str], winners: list[dict]) -
                         "'Waterfall & Nature White Noise', 'Healing Frequencies (432Hz & 528Hz)', 'Focus & Study (Alpha & Gamma)'),\n"
                         "thumb_text (2-4 punchy words, e.g. '3.2Hz Cosmic Sleep'),\n"
                         "thumb_subtitle (2-4 words or empty string, e.g. '8 Hours Deep Sleep'),\n"
-                        "image_prompt (diverse SleepTube-style scenic art: photorealistic 35mm DSLR nature/aurora/bioluminescent forest/rainy cabin/ocean/zen garden OR dreamy twilight horizon with a subtle glowing meditative breathing halo ring; vary colors & scenes every day, NO text/logos, 100% original),\n"
-                        "video_prompt (realistic natural motion—real water physics, rain, drifting clouds, aurora shimmer, fireflies, ocean surf, or gentle glowing mist, steady tripod shot, calm seamless loop),\n"
+                        "image_prompt (diverse SleepTube-style atmospheric scene: cozy rainy bedroom with string lights, night car windshield looking at rainy city bokeh, rowboat on starry twilight ocean, neon retro twilight skyline, aurora borealis lake, bioluminescent forest, cozy cabin fireplace, or zen temple rain; vary scene & color palette every day, NO circles/rings, NO text/logos, 100% original),\n"
+                        "video_prompt (realistic natural motion—raindrops on glass, drifting clouds, gentle ocean ripples, flickering fireplace, aurora shimmer, or fireflies, steady tripod shot, calm seamless loop),\n"
+                        "audio_profile (pick ONE matching acoustic world: 'deep_delta_space', 'warm_cozy_felt', 'rainy_neon_chill', 'ethereal_theta_dream', 'healing_solfeggio', or 'ocean_drift'),\n"
+                        "halo_style (pick ONE: 'single_pulse' for breathing neon ring, 'double_halo' for dual meditative ring, or 'none' for raw nature/fireplace scenes),\n"
+                        "halo_color (hex color matching scene mood, e.g. '#D96BFF' purple, '#FFB347' warm amber, '#6EE7B7' emerald mint, or '#5CE1E6' cyan),\n"
                         "music_prompt (lush warm ambient synth pad / sleep music prompt),\n"
                         "nature_prompt (exact matching nature sounds ONLY if the scene has them: e.g. 'gentle rain and distant rolling thunder', 'ocean waves surf', 'waterfall stream', 'cozy fireplace crackle', otherwise 'calm night twilight ambience'),\n"
                         "description (rich SEO YouTube description: hook in first 2 lines, science/benefits, 8-hour chapters 00:00:00 to 08:00:00, and 5 hashtags),\n"
@@ -185,7 +188,8 @@ if __name__ == "__main__":
         with open(gh_env, "a", encoding="utf-8") as f:
             for k in [
                 "title", "description", "tags", "duration", "thumb_text", "thumb_subtitle",
-                "image_prompt", "video_prompt", "music_prompt", "nature_prompt", "frequencies", "playlist_name",
+                "image_prompt", "video_prompt", "music_prompt", "nature_prompt", "frequencies",
+                "playlist_name", "audio_profile", "halo_style", "halo_color",
             ]:
                 val = str(idea.get(k, "")).replace("\n", " ")
                 if val:

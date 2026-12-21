@@ -138,6 +138,9 @@ jobs:
             --thumb-text "$JOB_THUMB_TEXT" \
             --thumb-subtitle "$JOB_THUMB_SUBTITLE" \
             --frequencies "$JOB_FREQUENCIES" \
+            --audio-profile "${JOB_AUDIO_PROFILE:-auto}" \
+            --halo-style "${JOB_HALO_STYLE:-single_pulse}" \
+            --halo-color "${JOB_HALO_COLOR:-#D96BFF}" \
             --out-dir build
 
       - name: Assemble full-length video via ffmpeg
@@ -145,6 +148,8 @@ jobs:
           python scripts/assemble_video.py \
             --build-dir build \
             --duration "${JOB_DURATION:-8h}" \
+            --halo-style "${JOB_HALO_STYLE:-single_pulse}" \
+            --halo-color "${JOB_HALO_COLOR:-#D96BFF}" \
             --out build/final.mp4
 
       - name: Upload build artifacts for preview

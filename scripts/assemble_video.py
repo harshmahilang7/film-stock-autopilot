@@ -6,7 +6,7 @@ import re
 import subprocess
 from pathlib import Path
 
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 
 def parse_duration_seconds(spec: str) -> int:
@@ -135,19 +135,86 @@ def render_transparent_card(clip: Path, overlay_png: Path, start_sec: float, out
     )
 
 
-def render_body_with_corner_logo(clip: Path, logo_black: Path, width: int, out_mp4: Path) -> None:
-    """Overlay auto-contrasted (white on dark, dark on bright) Filmstock HD logo top-right."""
+def make_glowing_halo_png(height: int, color_hex: str, style: str, out_png: Path) -> bool:
+    """Create a square RGBA glowing SleepTube-style breathing circle PNG."""
+    if style == "none":
+        return False
+    h_str = (color_hex or "").strip().lstrip("#")
+    r, g, b = (217, 107, 255)
+    if len(h_str) == 6:
+        try:
+            r, g, b = (int(h_str[0:2], 16), int(h_str[2:4], 16), int(h_str[4:6], 16))
+        except ValueError:
+            pass
+
+    size = int(height * 0.78)
+    cx = cy = size // 2
+    rad = int(size * 0.39)
+
+    glow = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    dg = ImageDraw.Draw(glow)
+    dg.ellipse((cx - rad, cy - rad, cx + rad, cy + rad), outline=(r, g, b, 210), width=max(10, int(height * 0.014)))
+    if style == "double_halo":
+        rad2 = int(size * 0.31)
+        dg.ellipse((cx - rad2, cy - rad2, cx + rad2, cy + rad2), outline=(r, g, b, 135), width=max(6, int(height * 0.008)))
+    glow = glow.filter(ImageFilter.GaussianBlur(radius=max(10, int(height * 0.014))))
+
+    core = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    dc = ImageDraw.Draw(core)
+    dc.ellipse((cx - rad, cy - rad, cx + rad, cy + rad), outline=(255, 255, 255, 225), width=max(3, int(height * 0.004)))
+    if style == "double_halo":
+        rad2 = int(size * 0.31)
+        dc.ellipse((cx - rad2, cy - rad2, cx + rad2, cy + rad2), outline=(255, 255, 255, 145), width=max(2, int(height * 0.0025)))
+
+    Image.alpha_composite(glow, core).save(out_png)
+    return True
+
+
+def render_body_with_corner_logo(
+    clip: Path,
+    logo_black: Path,
+    width: int,
+    height: int,
+    out_mp4: Path,
+    halo_style: str = "single_pulse",
+    halo_color: str = "#D96BFF",
+) -> None:
+    """Overlay breathing SleepTube-style glowing halo (optional) + auto-contrasted top-right logo."""
     use_dark = is_clip_corner_bright(clip, width)
     logo_img = make_trimmed_white_logo(logo_black, target_width=int(width * 0.115), dark=use_dark)
-    if not logo_img:
+    halo_png = out_mp4.with_suffix(".halo.png")
+    has_halo = make_glowing_halo_png(height, halo_color, halo_style, halo_png)
+
+    if not logo_img and not has_halo:
         out_mp4.write_bytes(clip.read_bytes())
         return
+
+    inputs = ["-i", str(clip)]
+    filters = []
+    cur = "[0:v]"
+    idx = 1
+
+    if has_halo:
+        inputs += ["-loop", "1", "-t", "10", "-i", str(halo_png)]
+        filters.append(
+            f"[{idx}:v]format=rgba,scale=w='trunc(iw*(1+0.045*sin(2*PI*t/10))/2)*2':h=-1:eval=frame[halo];"
+            f"{cur}[halo]overlay=x='(W-w)/2':y='(H-h)/2':shortest=1:format=auto[bg]"
+        )
+        cur = "[bg]"
+        idx += 1
+
     logo_png = out_mp4.with_suffix(".corner.png")
-    logo_img.save(logo_png)
+    if logo_img:
+        logo_img.save(logo_png)
+        inputs += ["-i", str(logo_png)]
+        filters.append(f"{cur}[{idx}:v]overlay=W-w-36:28:format=auto,format=yuv420p[v]")
+    else:
+        filters.append(f"{cur}format=yuv420p[v]")
+
     subprocess.run(
         [
-            "ffmpeg", "-y", "-i", str(clip), "-i", str(logo_png),
-            "-filter_complex", "[0:v][1:v]overlay=W-w-36:28:format=auto,format=yuv420p[v]",
+            "ffmpeg", "-y", *inputs,
+            "-filter_complex", ";".join(filters),
             "-map", "[v]", "-r", "30",
             "-c:v", "libx264", "-preset", "medium", "-crf", "22",
             "-maxrate", "3000k", "-bufsize", "6000k", "-an",
@@ -156,6 +223,7 @@ def render_body_with_corner_logo(clip: Path, logo_black: Path, width: int, out_m
         check=True,
     )
     logo_png.unlink(missing_ok=True)
+    halo_png.unlink(missing_ok=True)
 
 
 def main() -> None:
@@ -163,6 +231,8 @@ def main() -> None:
     parser.add_argument("--build-dir", default="build")
     parser.add_argument("--duration", default="1h")
     parser.add_argument("--logo", default=str(Path(__file__).resolve().parent.parent / "assets" / "logo_black.png"))
+    parser.add_argument("--halo-style", default="single_pulse")
+    parser.add_argument("--halo-color", default="#D96BFF")
     parser.add_argument("--out", default="build/final.mp4")
     args = parser.parse_args()
 
@@ -185,7 +255,10 @@ def main() -> None:
     make_transparent_card_overlay(width, height, logo_path, None, "Thank you for watching", outro_png)
     render_transparent_card(clip, intro_png, 0.0, intro_mp4)
     render_transparent_card(clip, outro_png, 5.0, outro_mp4)
-    render_body_with_corner_logo(clip, logo_path, width, body_mp4)
+    render_body_with_corner_logo(
+        clip, logo_path, width, height, body_mp4,
+        halo_style=args.halo_style, halo_color=args.halo_color,
+    )
 
     # 2. Encode 60s master audio once to AAC 192k
     subprocess.run(

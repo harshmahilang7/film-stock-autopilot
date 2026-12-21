@@ -15,7 +15,7 @@ from pathlib import Path
 import numpy as np
 import requests
 from gradio_client import Client
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageFilter, ImageFont
 from scipy.io import wavfile
 
 
@@ -137,11 +137,56 @@ def is_region_bright(img: Image.Image, box: tuple[int, int, int, int], threshold
     return (sum(pixels) / max(1, len(pixels))) > threshold
 
 
+def parse_hex_color(color_hex: str, default: tuple[int, int, int] = (217, 107, 255)) -> tuple[int, int, int]:
+    """Parse #RRGGBB hex string into (R, G, B) tuple."""
+    h = (color_hex or "").strip().lstrip("#")
+    if len(h) == 6:
+        try:
+            return (int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16))
+        except ValueError:
+            pass
+    return default
+
+
+def draw_glowing_halo(img: Image.Image, color_hex: str, style: str) -> Image.Image:
+    """Composite a crisp SleepTube-style glowing neon halo ring behind thumbnail text."""
+    if style == "none":
+        return img
+    r, g, b = parse_hex_color(color_hex)
+    w, h = img.size
+    glow = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    dg = ImageDraw.Draw(glow)
+    cx, cy = w // 2, h // 2
+    rad = int(h * 0.34)
+    dg.ellipse((cx - rad, cy - rad, cx + rad, cy + rad), outline=(r, g, b, 210), width=14)
+    if style == "double_halo":
+        rad2 = int(h * 0.27)
+        dg.ellipse((cx - rad2, cy - rad2, cx + rad2, cy + rad2), outline=(r, g, b, 130), width=6)
+    glow = glow.filter(ImageFilter.GaussianBlur(radius=14))
+
+    core = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    dc = ImageDraw.Draw(core)
+    dc.ellipse((cx - rad, cy - rad, cx + rad, cy + rad), outline=(255, 255, 255, 220), width=4)
+    if style == "double_halo":
+        rad2 = int(h * 0.27)
+        dc.ellipse((cx - rad2, cy - rad2, cx + rad2, cy + rad2), outline=(255, 255, 255, 140), width=2)
+
+    img = Image.alpha_composite(img, glow)
+    return Image.alpha_composite(img, core)
+
+
 def create_thumbnail(
-    base_image: Path, thumb_text: str, subtitle_text: str, logo_path: Path, out_path: Path
+    base_image: Path,
+    thumb_text: str,
+    subtitle_text: str,
+    logo_path: Path,
+    out_path: Path,
+    halo_style: str = "single_pulse",
+    halo_color: str = "#D96BFF",
 ) -> None:
     """Create a 1280x720 YouTube thumbnail matching the Filmstock HD centered serif style."""
     img = Image.open(base_image).convert("RGBA").resize((1280, 720), Image.Resampling.LANCZOS)
+    img = draw_glowing_halo(img, halo_color, halo_style)
     overlay = Image.new("RGBA", img.size, (0, 0, 0, 0))
     draw = ImageDraw.Draw(overlay)
 
@@ -408,26 +453,105 @@ def try_stable_audio(prompt: str, out_wav: Path, duration: int = 45) -> bool:
     return False
 
 
+AUDIO_PROFILES = {
+    "deep_delta_space": {
+        "chords": [
+            [46.25, 92.50, 138.59, 185.00, 220.00, 277.18],   # F#m9
+            [73.42, 146.83, 185.00, 220.00, 277.18, 329.63],  # Dmaj7
+            [55.00, 110.00, 164.81, 207.65, 246.94, 329.63],  # Amaj7
+            [82.41, 164.81, 207.65, 246.94, 329.63, 369.99],  # Eadd9
+        ],
+        "harm2": 0.14, "shimmer": 0.05, "bell": 0.0, "breath_cycles": 4.0, "detune": 0.0022,
+    },
+    "warm_cozy_felt": {
+        "chords": [
+            [73.42, 146.83, 174.61, 220.00, 261.63, 329.63],  # Dm9
+            [58.27, 116.54, 174.61, 220.00, 293.66, 349.23],  # Bbmaj7
+            [87.31, 174.61, 220.00, 261.63, 329.63, 392.00],  # Fmaj7
+            [65.41, 130.81, 196.00, 220.00, 261.63, 329.63],  # C6
+        ],
+        "harm2": 0.22, "shimmer": 0.03, "bell": 0.06, "breath_cycles": 6.0, "detune": 0.0030,
+    },
+    "rainy_neon_chill": {
+        "chords": [
+            [82.41, 164.81, 196.00, 246.94, 293.66, 369.99],  # Em9
+            [65.41, 130.81, 196.00, 246.94, 329.63, 392.00],  # Cmaj7
+            [98.00, 196.00, 246.94, 293.66, 369.99, 440.00],  # Gmaj7
+            [73.42, 146.83, 220.00, 246.94, 293.66, 369.99],  # D6
+        ],
+        "harm2": 0.18, "shimmer": 0.07, "bell": 0.04, "breath_cycles": 5.0, "detune": 0.0035,
+    },
+    "ethereal_theta_dream": {
+        "chords": [
+            [55.00, 110.00, 164.81, 220.00, 261.63, 329.63],  # Am9
+            [87.31, 174.61, 220.00, 261.63, 329.63, 392.00],  # Fmaj7
+            [65.41, 130.81, 196.00, 246.94, 329.63, 392.00],  # Cmaj7
+            [98.00, 196.00, 261.63, 293.66, 392.00, 440.00],  # Gsus4
+        ],
+        "harm2": 0.12, "shimmer": 0.11, "bell": 0.05, "breath_cycles": 6.0, "detune": 0.0028,
+    },
+    "healing_solfeggio": {
+        "chords": [
+            [98.00, 196.00, 246.94, 293.66, 369.99, 440.00],  # Gmaj9
+            [82.41, 164.81, 196.00, 246.94, 293.66, 392.00],  # Em7
+            [65.41, 130.81, 196.00, 246.94, 293.66, 392.00],  # Cmaj9
+            [73.42, 146.83, 220.00, 246.94, 293.66, 369.99],  # D6
+        ],
+        "harm2": 0.10, "shimmer": 0.09, "bell": 0.11, "breath_cycles": 5.0, "detune": 0.0018,
+    },
+    "ocean_drift": {
+        "chords": [
+            [77.78, 155.56, 196.00, 233.08, 293.66, 349.23],  # Ebmaj9
+            [65.41, 130.81, 155.56, 196.00, 233.08, 293.66],  # Cm9
+            [51.91, 103.83, 155.56, 196.00, 246.94, 311.13],  # Abmaj7
+            [58.27, 116.54, 174.61, 207.65, 233.08, 293.66],  # Bb6
+        ],
+        "harm2": 0.16, "shimmer": 0.06, "bell": 0.02, "breath_cycles": 6.0, "detune": 0.0025,
+    },
+}
+
+
+def select_audio_profile(profile_hint: str, context_text: str) -> str:
+    """Pick one of the 6 distinct acoustic profiles from hint or scene keywords."""
+    if profile_hint in AUDIO_PROFILES:
+        return profile_hint
+    txt = context_text.lower()
+    if any(k in txt for k in ("432", "528", "zen", "temple", "healing", "chakra", "singing")):
+        return "healing_solfeggio"
+    if any(k in txt for k in ("ocean", "sea", "boat", "waves", "surf", "beach", "coastal")):
+        return "ocean_drift"
+    if any(k in txt for k in ("theta", "lucid", "aurora", "lavender", "dream", "bloom")):
+        return "ethereal_theta_dream"
+    if any(k in txt for k in ("car", "neon", "city", "storm", "thunder", "rainy days")):
+        return "rainy_neon_chill"
+    if any(k in txt for k in ("cabin", "fireplace", "autumn", "bedroom", "cozy", "embers", "winter")):
+        return "warm_cozy_felt"
+    return "deep_delta_space"
+
+
 def synthesize_musical_sleep_pad(
     carrier_hz: float,
     beat_hz: float,
     out_wav: Path,
     include_bed: bool,
     nature_prompt: str = "",
+    audio_profile: str = "auto",
     duration_sec: int = 60,
     sr: int = 44100,
 ) -> None:
     """Synthesize a lush SleepTube-style evolving 4-chord ambient synth pad + nature bed + binaural beats."""
+    prof_name = select_audio_profile(audio_profile, nature_prompt)
+    prof = AUDIO_PROFILES[prof_name]
+    print(f"[audio-synth] Using acoustic profile: {prof_name} (beat={beat_hz}Hz)")
+
     n = duration_sec * sr
     t = np.linspace(0, duration_sec, n, endpoint=False, dtype=np.float64)
 
-    # Lush 4-chord ambient progression (Cm9 -> Abmaj7 -> Ebmaj7 -> Bbadd9) for hypnotic warmth
-    chords = [
-        [65.41, 130.81, 155.56, 196.00, 233.08, 293.66],  # Cm9
-        [51.91, 103.83, 155.56, 196.00, 246.94, 311.13],  # Abmaj7
-        [77.78, 155.56, 196.00, 233.08, 293.66, 392.00],  # Ebmaj7
-        [58.27, 116.54, 174.61, 233.08, 261.63, 349.23],  # Bbadd9
-    ]
+    chords = prof["chords"]
+    harm2 = prof["harm2"]
+    shimmer_amt = prof["shimmer"]
+    bell_amt = prof["bell"]
+    det = prof["detune"]
 
     pad_l = np.zeros(n, dtype=np.float64)
     pad_r = np.zeros(n, dtype=np.float64)
@@ -437,7 +561,6 @@ def synthesize_musical_sleep_pad(
         center = (c_idx + 0.5) * seg
         dist = np.abs(t - center)
         dist = np.minimum(dist, duration_sec - dist)
-        # Smooth overlapping raised-cosine envelope (periodic at t=0 and t=duration_sec)
         env = np.where(dist < seg * 0.85, 0.5 * (1.0 + np.cos(np.pi * dist / (seg * 0.85))), 0.0)
         env = env ** 1.3
 
@@ -445,24 +568,30 @@ def synthesize_musical_sleep_pad(
         c_r = np.zeros(n, dtype=np.float64)
         for n_idx, f in enumerate(freqs):
             f_snap = round(f * duration_sec) / duration_sec
-            det_l = round((f * 0.9975) * duration_sec) / duration_sec
-            det_r = round((f * 1.0025) * duration_sec) / duration_sec
-            # Warm fundamental + soft 2nd harmonic + gentle shimmer on upper voices
+            det_l = round((f * (1.0 - det)) * duration_sec) / duration_sec
+            det_r = round((f * (1.0 + det)) * duration_sec) / duration_sec
             weight = 0.22 if n_idx == 0 else (0.12 / (1.0 + 0.15 * n_idx))
-            tone_l = np.sin(2.0 * np.pi * det_l * t) + 0.18 * np.sin(2.0 * np.pi * (2.0 * det_l) * t)
-            tone_r = np.sin(2.0 * np.pi * det_r * t) + 0.18 * np.sin(2.0 * np.pi * (2.0 * det_r) * t)
-            if n_idx >= 3:
-                shimmer = 0.06 * np.sin(2.0 * np.pi * (3.0 * f_snap) * t)
+            tone_l = np.sin(2.0 * np.pi * det_l * t) + harm2 * np.sin(2.0 * np.pi * (2.0 * det_l) * t)
+            tone_r = np.sin(2.0 * np.pi * det_r * t) + harm2 * np.sin(2.0 * np.pi * (2.0 * det_r) * t)
+            if n_idx >= 3 and shimmer_amt > 0:
+                shimmer = shimmer_amt * np.sin(2.0 * np.pi * (3.0 * f_snap) * t)
                 tone_l += shimmer
                 tone_r -= shimmer
             c_l += weight * tone_l
             c_r += weight * tone_r
 
+        # Optional soft crystalline chime/bell bloom at each chord transition
+        if bell_amt > 0:
+            bell_f = round((freqs[-1] * 2.0) * duration_sec) / duration_sec
+            bell_env = np.exp(-dist * 0.85) * (0.5 + 0.5 * np.cos(np.pi * np.minimum(dist, 4.0) / 4.0))
+            bell_sig = bell_amt * bell_env * np.sin(2.0 * np.pi * bell_f * t)
+            c_l += bell_sig * (0.8 if c_idx % 2 == 0 else 0.5)
+            c_r += bell_sig * (0.5 if c_idx % 2 == 0 else 0.8)
+
         pad_l += env * c_l
         pad_r += env * c_r
 
-    # Gentle slow breathing LFO across the whole pad (6 cycles per 60s = 10s breath)
-    breath = 0.82 + 0.18 * np.sin(2.0 * np.pi * (6.0 / duration_sec) * t)
+    breath = 0.82 + 0.18 * np.sin(2.0 * np.pi * (prof["breath_cycles"] / duration_sec) * t)
     pad_l *= breath
     pad_r *= breath
 
@@ -564,6 +693,9 @@ def main() -> None:
     parser.add_argument("--thumb-subtitle", default="")
     parser.add_argument("--logo", default=str(Path(__file__).resolve().parent.parent / "assets" / "logo_black.png"))
     parser.add_argument("--frequencies", default="")
+    parser.add_argument("--audio-profile", default="auto")
+    parser.add_argument("--halo-style", default="single_pulse")
+    parser.add_argument("--halo-color", default="#D96BFF")
     parser.add_argument("--out-dir", default="build")
     args = parser.parse_args()
 
@@ -598,7 +730,10 @@ def main() -> None:
         generate_image(args.image_prompt, base_img)
         generate_clean_motion_clip(base_img, clip_vid, Path(args.logo))
 
-    create_thumbnail(base_img, args.thumb_text, args.thumb_subtitle, Path(args.logo), thumb_img)
+    create_thumbnail(
+        base_img, args.thumb_text, args.thumb_subtitle, Path(args.logo), thumb_img,
+        halo_style=args.halo_style, halo_color=args.halo_color,
+    )
 
     # Audio layers
     music_wav = out_dir / "layer_music.wav"
@@ -610,7 +745,8 @@ def main() -> None:
 
     carrier_hz, beat_hz = parse_binaural_hz(args.frequencies or args.title)
     synthesize_musical_sleep_pad(
-        carrier_hz, beat_hz, pad_wav, include_bed=(not has_nature), nature_prompt=f"{args.title} {args.nature_prompt}"
+        carrier_hz, beat_hz, pad_wav, include_bed=(not has_nature),
+        nature_prompt=f"{args.title} {args.nature_prompt}", audio_profile=args.audio_profile,
     )
 
     inputs = ["-i", str(pad_wav)]
