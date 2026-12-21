@@ -166,7 +166,7 @@ jobs:
           retention-days: 7
 
       - name: Upload & schedule on YouTube
-        if: ${{ env.YT_READY == 'true' }}
+        if: ${{ env.YT_READY == 'true' && inputs.duration != '1m' }}
         env:
           YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
           YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
