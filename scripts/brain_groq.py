@@ -136,16 +136,16 @@ def generate_idea(api_key: str, recent_titles: list[str], winners: list[dict]) -
                         "Pick ONE fresh, high-CTR 8-hour video idea and return strict JSON with keys:\n"
                         "title (compelling SEO YouTube title <= 75 chars),\n"
                         "duration ('8h'),\n"
-                        "frequencies (e.g. '3.2 Hz' or '4 Hz' or '10 Hz' or '35 Hz' or '432 Hz' or '528 Hz'),\n"
+                        "frequencies (e.g. '3.2 Hz' or '4 Hz' or '6 Hz' or '10 Hz' or '35 Hz' or '432 Hz' or '528 Hz'),\n"
                         "playlist_name (pick ONE best fit from: 'Deep Sleep & Delta Waves', 'Rain & Cozy Fireplace Sounds', "
                         "'Waterfall & Nature White Noise', 'Healing Frequencies (432Hz & 528Hz)', 'Focus & Study (Alpha & Gamma)'),\n"
                         "thumb_text (2-4 punchy words, e.g. '3.2Hz Cosmic Sleep'),\n"
                         "thumb_subtitle (2-4 words or empty string, e.g. '8 Hours Deep Sleep'),\n"
-                        "image_prompt (diverse SleepTube-style atmospheric scene: cozy rainy bedroom with string lights, night car windshield looking at rainy city bokeh, rowboat on starry twilight ocean, neon retro twilight skyline, aurora borealis lake, bioluminescent forest, cozy cabin fireplace, or zen temple rain; vary scene & color palette every day, NO circles/rings, NO text/logos, 100% original),\n"
-                        "video_prompt (realistic natural motion—raindrops on glass, drifting clouds, gentle ocean ripples, flickering fireplace, aurora shimmer, or fireflies, steady tripod shot, calm seamless loop),\n"
-                        "audio_profile (pick ONE matching acoustic world: 'deep_delta_space', 'warm_cozy_felt', 'rainy_neon_chill', 'ethereal_theta_dream', 'healing_solfeggio', or 'ocean_drift'),\n"
-                        "halo_style (pick ONE: 'single_pulse' for breathing neon ring, 'double_halo' for dual meditative ring, or 'none' for raw nature/fireplace scenes),\n"
-                        "halo_color (hex color matching scene mood, e.g. '#D96BFF' purple, '#FFB347' warm amber, '#6EE7B7' emerald mint, or '#5CE1E6' cyan),\n"
+                        "halo_style (STRICT COMMON-SENSE RULE: use 'none' for realistic nature/cozy scenes like waterfalls, forest streams, fireplaces, cabins, rainy windows, or zen temples; use 'single_pulse' or 'double_halo' ONLY for dreamy/minimalist SleepTube-style twilight, starry ocean, cosmic nebula, or neon skyline scenes),\n"
+                        "halo_color (ONLY used when halo_style != 'none'; MUST match the background's dominant color palette: '#E056FD' for pink/violet twilight, '#FF9F43' for warm orange/amber sunset, '#5CE1E6' for cyan/aurora night, '#6EE7B7' for emerald night),\n"
+                        "image_prompt (CRITICAL: if halo_style != 'none', the ENTIRE scene MUST be heavily color-graded in the exact same color tone as halo_color—e.g. deep pink/magenta/violet twilight, warm orange/amber sunset glow, or cyan/emerald night—with a calm open center so the glowing circle blends naturally; if halo_style == 'none', generate a rich photorealistic 35mm DSLR nature/cabin/waterfall scene. NO circles/rings drawn in prompt, NO text/logos, 100% original),\n"
+                        "video_prompt (realistic natural motion—raindrops, drifting twilight clouds, gentle ocean ripples, flickering fireplace, aurora shimmer, or waterfall mist, steady tripod shot, calm seamless loop),\n"
+                        "audio_profile (pick ONE matching acoustic world: 'deep_sleep', 'cozy_warm', 'rainy_chill', 'lucid_dream', or 'healing_zen'),\n"
                         "music_prompt (lush warm ambient synth pad / sleep music prompt),\n"
                         "nature_prompt (exact matching nature sounds ONLY if the scene has them: e.g. 'gentle rain and distant rolling thunder', 'ocean waves surf', 'waterfall stream', 'cozy fireplace crackle', otherwise 'calm night twilight ambience'),\n"
                         "description (RICH, FULL-LENGTH 1500-2200 char SEO YouTube description with \\n line breaks: "
@@ -163,7 +163,13 @@ def generate_idea(api_key: str, recent_titles: list[str], winners: list[dict]) -
         timeout=45,
     )
     resp.raise_for_status()
-    return json.loads(resp.json()["choices"][0]["message"]["content"])
+    idea = json.loads(resp.json()["choices"][0]["message"]["content"])
+
+    # Common-sense guard: never put a neon breathing circle on raw nature/fireplace/waterfall scenes
+    scene_txt = f"{idea.get('title', '')} {idea.get('image_prompt', '')}".lower()
+    if any(k in scene_txt for k in ("waterfall", "fireplace", "hearth", "cabin", "forest", "stream", "river", "temple", "rainy window")):
+        idea["halo_style"] = "none"
+    return idea
 
 
 if __name__ == "__main__":
