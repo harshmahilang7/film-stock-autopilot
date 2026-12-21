@@ -105,6 +105,8 @@ def generate_idea(api_key: str, recent_titles: list[str], winners: list[dict]) -
         "10hz alpha waves forest focus",
         "35hz gamma waves study music",
         "cozy cabin fireplace rain 8 hours",
+        "insomnia relief lavender twilight binaural beats sleep",
+        "glowing violet horizon calm night delta waves sleep",
     ]
     seed = random.choice(seeds)
     trends = fetch_youtube_trends(seed)
@@ -135,8 +137,8 @@ def generate_idea(api_key: str, recent_titles: list[str], winners: list[dict]) -
                         "'Waterfall & Nature White Noise', 'Healing Frequencies (432Hz & 528Hz)', 'Focus & Study (Alpha & Gamma)'),\n"
                         "thumb_text (2-4 punchy words, e.g. '3.2Hz Cosmic Sleep'),\n"
                         "thumb_subtitle (2-4 words or empty string, e.g. '8 Hours Deep Sleep'),\n"
-                        "image_prompt (photorealistic 35mm DSLR / RED cinema camera photograph, natural lighting, raw realistic textures, NO CGI, NO text/logos),\n"
-                        "video_prompt (realistic natural motion—real water physics, rain, drifting clouds or stars, steady tripod shot, calm seamless loop),\n"
+                        "image_prompt (photorealistic 35mm DSLR / RED cinema camera photograph OR dreamy twilight lavender hills with a subtle glowing soft violet halo ring, natural lighting, raw realistic textures, NO text/logos, 100% original),\n"
+                        "video_prompt (realistic natural motion—real water physics, rain, drifting twilight clouds, gentle glowing mist, or twinkling stars, steady tripod shot, calm seamless loop),\n"
                         "music_prompt (warm ambient pad / sleep music prompt),\n"
                         "nature_prompt (exact matching nature sounds ONLY if the scene has them, e.g. rain/waterfall/fireplace, otherwise 'calm space ambience'),\n"
                         "description (rich SEO YouTube description: hook in first 2 lines, science/benefits, 8-hour chapters 00:00:00 to 08:00:00, and 5 hashtags),\n"
