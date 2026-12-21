@@ -97,14 +97,18 @@ def fetch_youtube_trends(seed: str) -> list[str]:
 def generate_idea(api_key: str, recent_titles: list[str], winners: list[dict]) -> dict:
     """Call Groq openai/gpt-oss-120b with Analytics + History + Trends to pick the best new 8h idea."""
     seeds = [
-        "8 hours rain sleep sound",
+        "8 hours rain distant thunder sleep sound",
+        "back to sleep deep delta waves midnight",
+        "theta dreamscape lucid dreaming 6hz sleep",
         "waterfall white noise sleep",
-        "delta waves cosmic space sleep",
-        "528hz healing frequency sleep",
+        "aurora borealis arctic lake delta waves",
+        "bioluminescent forest fireflies night sleep",
+        "deep ocean waves underwater calm sleep",
+        "528hz healing frequency zen temple rain",
         "432hz deep healing sleep music",
         "10hz alpha waves forest focus",
         "35hz gamma waves study music",
-        "cozy cabin fireplace rain 8 hours",
+        "cozy cabin fireplace winter rain 8 hours",
         "insomnia relief lavender twilight binaural beats sleep",
         "glowing violet horizon calm night delta waves sleep",
     ]
@@ -137,10 +141,10 @@ def generate_idea(api_key: str, recent_titles: list[str], winners: list[dict]) -
                         "'Waterfall & Nature White Noise', 'Healing Frequencies (432Hz & 528Hz)', 'Focus & Study (Alpha & Gamma)'),\n"
                         "thumb_text (2-4 punchy words, e.g. '3.2Hz Cosmic Sleep'),\n"
                         "thumb_subtitle (2-4 words or empty string, e.g. '8 Hours Deep Sleep'),\n"
-                        "image_prompt (photorealistic 35mm DSLR / RED cinema camera photograph OR dreamy twilight lavender hills with a subtle glowing soft violet halo ring, natural lighting, raw realistic textures, NO text/logos, 100% original),\n"
-                        "video_prompt (realistic natural motion—real water physics, rain, drifting twilight clouds, gentle glowing mist, or twinkling stars, steady tripod shot, calm seamless loop),\n"
-                        "music_prompt (warm ambient pad / sleep music prompt),\n"
-                        "nature_prompt (exact matching nature sounds ONLY if the scene has them, e.g. rain/waterfall/fireplace, otherwise 'calm space ambience'),\n"
+                        "image_prompt (diverse SleepTube-style scenic art: photorealistic 35mm DSLR nature/aurora/bioluminescent forest/rainy cabin/ocean/zen garden OR dreamy twilight horizon with a subtle glowing meditative breathing halo ring; vary colors & scenes every day, NO text/logos, 100% original),\n"
+                        "video_prompt (realistic natural motion—real water physics, rain, drifting clouds, aurora shimmer, fireflies, ocean surf, or gentle glowing mist, steady tripod shot, calm seamless loop),\n"
+                        "music_prompt (lush warm ambient synth pad / sleep music prompt),\n"
+                        "nature_prompt (exact matching nature sounds ONLY if the scene has them: e.g. 'gentle rain and distant rolling thunder', 'ocean waves surf', 'waterfall stream', 'cozy fireplace crackle', otherwise 'calm night twilight ambience'),\n"
                         "description (rich SEO YouTube description: hook in first 2 lines, science/benefits, 8-hour chapters 00:00:00 to 08:00:00, and 5 hashtags),\n"
                         "tags (20-25 comma-separated high-search SEO tags)."
                     ),

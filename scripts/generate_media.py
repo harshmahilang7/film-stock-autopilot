@@ -417,33 +417,69 @@ def synthesize_musical_sleep_pad(
     duration_sec: int = 60,
     sr: int = 44100,
 ) -> None:
-    """Synthesize a warm ambient chord pad + realistic rain/fireplace/water bed + subtle binaural."""
+    """Synthesize a lush SleepTube-style evolving 4-chord ambient synth pad + nature bed + binaural beats."""
     n = duration_sec * sr
     t = np.linspace(0, duration_sec, n, endpoint=False, dtype=np.float64)
 
-    # Warm C-minor-9 ambient pad frequencies (snapped to integer cycles for seamless loop)
-    pad_freqs = [65.41, 98.00, 130.81, 146.83, 196.00]
+    # Lush 4-chord ambient progression (Cm9 -> Abmaj7 -> Ebmaj7 -> Bbadd9) for hypnotic warmth
+    chords = [
+        [65.41, 130.81, 155.56, 196.00, 233.08, 293.66],  # Cm9
+        [51.91, 103.83, 155.56, 196.00, 246.94, 311.13],  # Abmaj7
+        [77.78, 155.56, 196.00, 233.08, 293.66, 392.00],  # Ebmaj7
+        [58.27, 116.54, 174.61, 233.08, 261.63, 349.23],  # Bbadd9
+    ]
+
     pad_l = np.zeros(n, dtype=np.float64)
     pad_r = np.zeros(n, dtype=np.float64)
-    for idx, f in enumerate(pad_freqs):
-        f_snap = round(f * duration_sec) / duration_sec
-        detune = round((f * 1.003) * duration_sec) / duration_sec
-        swell = 0.5 + 0.5 * np.sin(2.0 * np.pi * ((idx + 1) / duration_sec) * t + idx)
-        pad_l += (0.09 / len(pad_freqs)) * swell * np.sin(2.0 * np.pi * f_snap * t)
-        pad_r += (0.09 / len(pad_freqs)) * swell * np.sin(2.0 * np.pi * detune * t)
+    seg = duration_sec / len(chords)
+
+    for c_idx, freqs in enumerate(chords):
+        center = (c_idx + 0.5) * seg
+        dist = np.abs(t - center)
+        dist = np.minimum(dist, duration_sec - dist)
+        # Smooth overlapping raised-cosine envelope (periodic at t=0 and t=duration_sec)
+        env = np.where(dist < seg * 0.85, 0.5 * (1.0 + np.cos(np.pi * dist / (seg * 0.85))), 0.0)
+        env = env ** 1.3
+
+        c_l = np.zeros(n, dtype=np.float64)
+        c_r = np.zeros(n, dtype=np.float64)
+        for n_idx, f in enumerate(freqs):
+            f_snap = round(f * duration_sec) / duration_sec
+            det_l = round((f * 0.9975) * duration_sec) / duration_sec
+            det_r = round((f * 1.0025) * duration_sec) / duration_sec
+            # Warm fundamental + soft 2nd harmonic + gentle shimmer on upper voices
+            weight = 0.22 if n_idx == 0 else (0.12 / (1.0 + 0.15 * n_idx))
+            tone_l = np.sin(2.0 * np.pi * det_l * t) + 0.18 * np.sin(2.0 * np.pi * (2.0 * det_l) * t)
+            tone_r = np.sin(2.0 * np.pi * det_r * t) + 0.18 * np.sin(2.0 * np.pi * (2.0 * det_r) * t)
+            if n_idx >= 3:
+                shimmer = 0.06 * np.sin(2.0 * np.pi * (3.0 * f_snap) * t)
+                tone_l += shimmer
+                tone_r -= shimmer
+            c_l += weight * tone_l
+            c_r += weight * tone_r
+
+        pad_l += env * c_l
+        pad_r += env * c_r
+
+    # Gentle slow breathing LFO across the whole pad (6 cycles per 60s = 10s breath)
+    breath = 0.82 + 0.18 * np.sin(2.0 * np.pi * (6.0 / duration_sec) * t)
+    pad_l *= breath
+    pad_r *= breath
 
     # Subtle true stereo binaural beat tucked warmly underneath
     f_l = round(carrier_hz * duration_sec) / duration_sec
     f_r = round((carrier_hz + beat_hz) * duration_sec) / duration_sec
-    left = pad_l + 0.025 * np.sin(2.0 * np.pi * f_l * t)
-    right = pad_r + 0.025 * np.sin(2.0 * np.pi * f_r * t)
+    left = pad_l + 0.028 * np.sin(2.0 * np.pi * f_l * t)
+    right = pad_r + 0.028 * np.sin(2.0 * np.pi * f_r * t)
 
     if include_bed:
         rng = np.random.default_rng(108)
         prompt_l = nature_prompt.lower()
-        is_rain = any(k in prompt_l for k in ("rain", "storm", "drizzle", "downpour"))
+        is_rain = any(k in prompt_l for k in ("rain", "storm", "drizzle", "downpour", "thunder"))
+        is_thunder = any(k in prompt_l for k in ("thunder", "storm"))
         is_fire = any(k in prompt_l for k in ("fire", "fireplace", "hearth", "crackle", "bonfire"))
-        is_water = any(k in prompt_l for k in ("water", "waterfall", "falls", "stream", "river", "ocean", "waves", "white noise"))
+        is_ocean = any(k in prompt_l for k in ("ocean", "waves", "surf", "sea"))
+        is_water = any(k in prompt_l for k in ("water", "waterfall", "falls", "stream", "river", "white noise"))
 
         def shaped_noise(seed_offset: int, power: float, lo_cut: float, hi_cut: float) -> np.ndarray:
             local_rng = np.random.default_rng(108 + seed_offset)
@@ -462,6 +498,13 @@ def synthesize_musical_sleep_pad(
             left += wash_l * 0.22
             right += wash_r * 0.22
 
+        if is_ocean:
+            surf_l = shaped_noise(7, 1.05, 80, 1800)
+            surf_r = shaped_noise(8, 1.05, 80, 1800)
+            swell = 0.45 + 0.55 * np.sin(2.0 * np.pi * (6.0 / duration_sec) * t)
+            left += surf_l * 0.24 * swell
+            right += surf_r * 0.24 * swell
+
         if is_rain:
             drop_len = int(0.018 * sr)
             dt = np.linspace(0, 0.018, drop_len, endpoint=False)
@@ -473,8 +516,14 @@ def synthesize_musical_sleep_pad(
                 left[pos:pos + drop_len] += drop * (1.0 - pan)
                 right[pos:pos + drop_len] += drop * pan
 
+        if is_thunder:
+            th_l = shaped_noise(9, 1.55, 32, 160)
+            th_r = shaped_noise(10, 1.55, 32, 160)
+            roll = (0.5 + 0.5 * np.sin(2.0 * np.pi * (2.0 / duration_sec) * t + 0.8)) ** 3.0
+            left += th_l * 0.26 * roll
+            right += th_r * 0.26 * roll
+
         if is_fire:
-            # Warm flickering hearth flame rumble + distinct crisp wood crackles & pops
             flame_l = shaped_noise(3, 1.35, 60, 420)
             flame_r = shaped_noise(4, 1.35, 60, 420)
             flicker = 0.65 + 0.35 * np.sin(2.0 * np.pi * (9.0 / duration_sec) * t)
@@ -485,19 +534,17 @@ def synthesize_musical_sleep_pad(
             pt = np.linspace(0, 0.026, pop_len, endpoint=False)
             for pos in rng.integers(0, n - pop_len, size=duration_sec * 18):
                 snap = rng.uniform(0.16, 0.42) * np.exp(-pt * rng.uniform(140, 320)) * rng.standard_normal(pop_len)
-                # Mix subtle woody resonance into crackle
                 wood = 0.35 * np.sin(2.0 * np.pi * rng.uniform(600, 1800) * pt) * np.exp(-pt * 240)
                 crackle = snap + (wood * rng.uniform(0.12, 0.28))
                 pan = rng.uniform(0.3, 0.7)
                 left[pos:pos + pop_len] += crackle * (1.0 - pan)
                 right[pos:pos + pop_len] += crackle * pan
 
-        if not (is_rain or is_fire or is_water):
-            # Pure smooth warm ambient air/space bed (no rain)
-            air_l = shaped_noise(5, 1.35, 40, 1200)
-            air_r = shaped_noise(6, 1.35, 40, 1200)
-            left += air_l * 0.12
-            right += air_r * 0.12
+        if not (is_rain or is_fire or is_water or is_ocean):
+            air_l = shaped_noise(5, 1.38, 40, 1100)
+            air_r = shaped_noise(6, 1.38, 40, 1100)
+            left += air_l * 0.13
+            right += air_r * 0.13
 
     stereo = np.stack([left, right], axis=1)
     pcm16 = (np.clip(stereo, -0.88, 0.88) * 32767.0).astype(np.int16)
