@@ -76,8 +76,9 @@ jobs:
 
       - name: Install ffmpeg, Chrome, and Python dependencies
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ secrets.GFLOW_HUB_TOKEN || github.token }}
           GFLOW_ENC_KEY: ${{ secrets.GFLOW_ENC_KEY }}
+          GFLOW_HUB_REPO: ${{ vars.GFLOW_HUB_REPO }}
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq ffmpeg fonts-dejavu-core xvfb
@@ -88,7 +89,8 @@ jobs:
             rm -f google-chrome-stable_current_amd64.deb
             playwright install chromium --with-deps
             mkdir -p ~/.local/share/gflow-cli
-            gh release download gflow-session -p gflow_linux.tgz.enc -D /tmp
+            REPO_ARG=""; if [ -n "$GFLOW_HUB_REPO" ]; then REPO_ARG="--repo $GFLOW_HUB_REPO"; fi
+            gh release download gflow-session $REPO_ARG -p gflow_linux.tgz.enc -D /tmp
             openssl enc -d -aes-256-cbc -pbkdf2 -in /tmp/gflow_linux.tgz.enc -out /tmp/gflow_linux.tgz -pass env:GFLOW_ENC_KEY
             tar -xzf /tmp/gflow_linux.tgz -C ~/.local/share/gflow-cli
             rm -f /tmp/gflow_linux.tgz.enc /tmp/gflow_linux.tgz
@@ -118,6 +120,15 @@ jobs:
           YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
         run: python scripts/brain_groq.py
 
+      - name: Acquire sequential Google Flow lock
+        if: env.GFLOW_HUB_TOKEN != ''
+        env:
+          GFLOW_HUB_TOKEN: ${{ secrets.GFLOW_HUB_TOKEN }}
+          GFLOW_HUB_REPO: ${{ vars.GFLOW_HUB_REPO }}
+        run: |
+          GH_TOKEN="$GFLOW_HUB_TOKEN" gh api "repos/${GFLOW_HUB_REPO}/contents/gflow_lock.py" --jq '.content' | base64 -d > /tmp/gflow_lock.py
+          python /tmp/gflow_lock.py acquire --bot filmstock --ttl-minutes 20 --wait-minutes 90
+
       - name: Generate 1 image, thumbnail, 10s video, and 3-layer audio
         env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
@@ -142,6 +153,16 @@ jobs:
             --halo-style "${JOB_HALO_STYLE:-single_pulse}" \
             --halo-color "${JOB_HALO_COLOR:-#D96BFF}" \
             --out-dir build
+
+      - name: Release Google Flow lock with cooldown
+        if: always() && env.GFLOW_HUB_TOKEN != ''
+        env:
+          GFLOW_HUB_TOKEN: ${{ secrets.GFLOW_HUB_TOKEN }}
+          GFLOW_HUB_REPO: ${{ vars.GFLOW_HUB_REPO }}
+        run: |
+          if [ -f /tmp/gflow_lock.py ]; then
+            python /tmp/gflow_lock.py release --bot filmstock --cooldown-minutes 5
+          fi
 
       - name: Assemble full-length video via ffmpeg
         run: |
