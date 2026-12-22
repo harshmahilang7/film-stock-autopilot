@@ -327,9 +327,14 @@ def generate_clean_motion_clip(base_image: Path, out_path: Path, logo_path: Path
 
 
 def generate_via_gflow(
-    image_prompt: str, motion_prompt: str, base_image: Path, out_video: Path, logo_path: Path
+    image_prompt: str,
+    motion_prompt: str,
+    base_image: Path,
+    out_video: Path,
+    logo_path: Path,
+    video_model: str = "omni-1.2-flash",
 ) -> bool:
-    """Primary: Google Flow via gflow-cli (nano2 + omni-1.2-flash + free 1080p upscale + watermark + logo)."""
+    """Primary: Google Flow via gflow-cli (nano2 + omni-1.2-flash or veo-lite + free 1080p upscale)."""
     import shutil
     try:
         import watermark
@@ -355,12 +360,13 @@ def generate_via_gflow(
             watermark.clean_image(base_image)
         Image.open(base_image).convert("RGB").resize((1920, 1080), Image.Resampling.LANCZOS).save(base_image)
 
-        print("[gflow] Generating 10s seamless video via omni-1.2-flash...")
+        clip_dur = "8" if video_model == "veo-lite" else "10"
+        print(f"[gflow] Generating {clip_dur}s seamless video via {video_model}...")
         cmd = [
             gflow_bin, "video", "i2v",
             "--initial-frame", str(base_image), "--end-frame", str(base_image),
-            motion_prompt, "--aspect", "16:9", "--model", "omni-1.2-flash",
-            "--duration", "10", "--resolution", "720p", "--max-credits", "50",
+            motion_prompt, "--aspect", "16:9", "--model", video_model,
+            "--duration", clip_dur, "--resolution", "720p", "--max-credits", "50",
             "--out-file", str(out_video), "--json",
         ]
         r_vid = subprocess.run(cmd, capture_output=True, text=True, timeout=1200)
@@ -370,8 +376,8 @@ def generate_via_gflow(
             cmd_fb = [
                 gflow_bin, "video", "i2v",
                 "--initial-frame", str(base_image),
-                motion_prompt, "--aspect", "16:9", "--model", "omni-1.2-flash",
-                "--duration", "10", "--resolution", "720p", "--max-credits", "50",
+                motion_prompt, "--aspect", "16:9", "--model", video_model,
+                "--duration", clip_dur, "--resolution", "720p", "--max-credits", "50",
                 "--out-file", str(out_video), "--json",
             ]
             r_vid = subprocess.run(cmd_fb, capture_output=True, text=True, timeout=1200)
@@ -725,6 +731,7 @@ def main() -> None:
     parser.add_argument("--audio-profile", default="auto")
     parser.add_argument("--halo-style", default="single_pulse")
     parser.add_argument("--halo-color", default="#D96BFF")
+    parser.add_argument("--video-model", default="omni-1.2-flash")
     parser.add_argument("--out-dir", default="build")
     args = parser.parse_args()
 
@@ -749,7 +756,10 @@ def main() -> None:
 
     got_visuals = False
     if args.mode == "gflow":
-        got_visuals = generate_via_gflow(args.image_prompt, args.video_prompt, base_img, clip_vid, Path(args.logo))
+        got_visuals = generate_via_gflow(
+            args.image_prompt, args.video_prompt, base_img, clip_vid, Path(args.logo),
+            video_model=args.video_model,
+        )
         if not got_visuals and args.strict_gflow:
             raise SystemExit("Google Flow failed and --strict-gflow is enabled (no fallback).")
     elif args.mode == "stock":

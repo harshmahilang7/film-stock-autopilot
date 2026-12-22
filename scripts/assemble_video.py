@@ -302,7 +302,7 @@ def main() -> None:
     make_transparent_card_overlay(width, height, logo_path, "WELCOME TO", None, intro_png)
     make_transparent_card_overlay(width, height, logo_path, None, "Thank you for watching", outro_png)
     render_transparent_card(clip, intro_png, 0.0, intro_mp4)
-    render_transparent_card(clip, outro_png, 5.0, outro_mp4)
+    render_transparent_card(clip, outro_png, 2.5, outro_mp4)
     render_body_with_corner_logo(
         clip, logo_path, width, height, body_mp4,
         halo_style=args.halo_style, halo_color=args.halo_color,
@@ -314,8 +314,8 @@ def main() -> None:
         check=True,
     )
 
-    # 3. Concat [5s transparent Welcome] + [10s body with top-right logo * N] + [5s transparent Outro]
-    body_loops = max(1, (seconds - 10) // 10)
+    # 3. Concat [5s transparent Welcome] + [8s/10s body with top-right logo * N] + [5s transparent Outro]
+    body_loops = max(1, (seconds - 10) // 8 + 1)
     concat_file = build_dir / "concat_list.txt"
     with open(concat_file, "w", encoding="utf-8") as f:
         f.write(f"file '{intro_mp4.resolve().as_posix()}'\n")

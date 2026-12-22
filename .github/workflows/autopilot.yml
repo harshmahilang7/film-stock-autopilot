@@ -52,6 +52,10 @@ on:
         description: "Frequency string (e.g. 3.2 Hz)"
         required: false
         default: "3.2 Hz"
+      video_model:
+        description: "Google Flow video model (omni-1.2-flash or veo-lite)"
+        required: false
+        default: "omni-1.2-flash"
       row_id:
         description: "Google Sheet row ID (optional)"
         required: false
@@ -152,6 +156,7 @@ jobs:
             --audio-profile "${JOB_AUDIO_PROFILE:-auto}" \
             --halo-style "${JOB_HALO_STYLE:-single_pulse}" \
             --halo-color "${JOB_HALO_COLOR:-#D96BFF}" \
+            --video-model "${{ github.event.inputs.video_model || 'omni-1.2-flash' }}" \
             --out-dir build
 
       - name: Release Google Flow lock with cooldown
