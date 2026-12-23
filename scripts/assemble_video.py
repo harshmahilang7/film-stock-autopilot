@@ -310,12 +310,13 @@ def render_body_with_corner_logo(
     idx = 1
 
     if has_halo:
-        # Dreamy SleepTube background treatment + color-matched neon halo (hue drift applied AFTER so both stay color-locked)
+        # Dreamy SleepTube dark-illustration treatment: darkened moody edges + soft bloom + color-locked neon halo
         filters.append(
             f"{cur}split[bg_raw][bg_blur_in];"
             f"[bg_blur_in]gblur=sigma=14[bg_blur];"
-            f"[bg_raw][bg_blur]blend=all_mode=screen:all_opacity=0.22,"
-            f"vignette=angle=PI/4[bg_dreamy]"
+            f"[bg_raw][bg_blur]blend=all_mode=screen:all_opacity=0.20,"
+            f"eq=brightness=-0.07:contrast=1.06,"
+            f"vignette=angle=PI/3.5[bg_dreamy]"
         )
         cur = "[bg_dreamy]"
         inputs += ["-framerate", "30", "-i", str(seq_dir / "h_%04d.png")]
