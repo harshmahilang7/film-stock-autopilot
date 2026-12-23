@@ -136,44 +136,46 @@ def render_transparent_card(clip: Path, overlay_png: Path, start_sec: float, out
 
 
 def make_glowing_halo_frame(size: int, rad: float, color_rgb: tuple[int, int, int], style: str) -> Image.Image:
-    """Render one anti-aliased multi-pass neon glowing SleepTube-style halo frame."""
+    """Render one soft, dreamy, neon-colored blurry SleepTube-style halo frame (no harsh white ring)."""
     r, g, b = color_rgb
     cx = cy = size / 2.0
 
-    # Layer 1: Soft radial horizon/center glow flare
+    # Layer 1: Soft radial center/horizon glow flare in pure neon color
     flare = Image.new("RGBA", (size, size), (0, 0, 0, 0))
     df = ImageDraw.Draw(flare)
-    fr = rad * 0.72
-    df.ellipse((cx - fr, cy - fr, cx + fr, cy + fr), fill=(r, g, b, 52))
-    flare = flare.filter(ImageFilter.GaussianBlur(radius=max(30, int(size * 0.11))))
+    fr = rad * 0.78
+    df.ellipse((cx - fr, cy - fr, cx + fr, cy + fr), fill=(r, g, b, 46))
+    flare = flare.filter(ImageFilter.GaussianBlur(radius=max(36, int(size * 0.12))))
 
     # Layer 2: Wide dreamy outer neon aura
     aura = Image.new("RGBA", (size, size), (0, 0, 0, 0))
     da = ImageDraw.Draw(aura)
-    da.ellipse((cx - rad, cy - rad, cx + rad, cy + rad), outline=(r, g, b, 175), width=max(18, int(size * 0.042)))
+    da.ellipse((cx - rad, cy - rad, cx + rad, cy + rad), outline=(r, g, b, 190), width=max(22, int(size * 0.048)))
     if style == "double_halo":
         rad2 = rad * 0.78
-        da.ellipse((cx - rad2, cy - rad2, cx + rad2, cy + rad2), outline=(r, g, b, 110), width=max(10, int(size * 0.022)))
-    aura = aura.filter(ImageFilter.GaussianBlur(radius=max(24, int(size * 0.055))))
+        da.ellipse((cx - rad2, cy - rad2, cx + rad2, cy + rad2), outline=(r, g, b, 120), width=max(12, int(size * 0.025)))
+    aura = aura.filter(ImageFilter.GaussianBlur(radius=max(28, int(size * 0.062))))
 
-    # Layer 3: Mid neon bloom
+    # Layer 3: Mid saturated neon bloom
     bloom = Image.new("RGBA", (size, size), (0, 0, 0, 0))
     db = ImageDraw.Draw(bloom)
-    db.ellipse((cx - rad, cy - rad, cx + rad, cy + rad), outline=(r, g, b, 235), width=max(10, int(size * 0.020)))
+    db.ellipse((cx - rad, cy - rad, cx + rad, cy + rad), outline=(r, g, b, 245), width=max(12, int(size * 0.024)))
     if style == "double_halo":
         rad2 = rad * 0.78
-        db.ellipse((cx - rad2, cy - rad2, cx + rad2, cy + rad2), outline=(r, g, b, 165), width=max(6, int(size * 0.012)))
-    bloom = bloom.filter(ImageFilter.GaussianBlur(radius=max(8, int(size * 0.018))))
+        db.ellipse((cx - rad2, cy - rad2, cx + rad2, cy + rad2), outline=(r, g, b, 175), width=max(7, int(size * 0.014)))
+    bloom = bloom.filter(ImageFilter.GaussianBlur(radius=max(10, int(size * 0.020))))
 
-    # Layer 4: Soft luminous pale-tinted core (never harsh pixel wireframe)
+    # Layer 4: Soft blurry neon-tinted inner glow (NO sharp white outline)
     core = Image.new("RGBA", (size, size), (0, 0, 0, 0))
     dc = ImageDraw.Draw(core)
-    cr, cg, cb = (min(255, r + 150), min(255, g + 150), min(255, b + 150))
-    dc.ellipse((cx - rad, cy - rad, cx + rad, cy + rad), outline=(cr, cg, cb, 240), width=max(4, int(size * 0.007)))
+    cr = int(r + (255 - r) * 0.35)
+    cg = int(g + (255 - g) * 0.35)
+    cb = int(b + (255 - b) * 0.35)
+    dc.ellipse((cx - rad, cy - rad, cx + rad, cy + rad), outline=(cr, cg, cb, 175), width=max(5, int(size * 0.009)))
     if style == "double_halo":
         rad2 = rad * 0.78
-        dc.ellipse((cx - rad2, cy - rad2, cx + rad2, cy + rad2), outline=(cr, cg, cb, 170), width=max(3, int(size * 0.004)))
-    core = core.filter(ImageFilter.GaussianBlur(radius=1.4))
+        dc.ellipse((cx - rad2, cy - rad2, cx + rad2, cy + rad2), outline=(cr, cg, cb, 120), width=max(3, int(size * 0.005)))
+    core = core.filter(ImageFilter.GaussianBlur(radius=max(4, int(size * 0.006))))
 
     out = Image.alpha_composite(flare, aura)
     out = Image.alpha_composite(out, bloom)

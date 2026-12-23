@@ -181,12 +181,14 @@ def draw_glowing_halo(img: Image.Image, color_hex: str, style: str) -> Image.Ima
 
     core = Image.new("RGBA", (w, h), (0, 0, 0, 0))
     dc = ImageDraw.Draw(core)
-    cr, cg, cb = (min(255, r + 150), min(255, g + 150), min(255, b + 150))
-    dc.ellipse((cx - rad, cy - rad, cx + rad, cy + rad), outline=(cr, cg, cb, 240), width=5)
+    cr = int(r + (255 - r) * 0.35)
+    cg = int(g + (255 - g) * 0.35)
+    cb = int(b + (255 - b) * 0.35)
+    dc.ellipse((cx - rad, cy - rad, cx + rad, cy + rad), outline=(cr, cg, cb, 175), width=6)
     if style == "double_halo":
         rad2 = int(rad * 0.78)
-        dc.ellipse((cx - rad2, cy - rad2, cx + rad2, cy + rad2), outline=(cr, cg, cb, 170), width=3)
-    core = core.filter(ImageFilter.GaussianBlur(radius=1.2))
+        dc.ellipse((cx - rad2, cy - rad2, cx + rad2, cy + rad2), outline=(cr, cg, cb, 120), width=4)
+    core = core.filter(ImageFilter.GaussianBlur(radius=4.5))
 
     img = Image.alpha_composite(img, flare)
     img = Image.alpha_composite(img, aura)
