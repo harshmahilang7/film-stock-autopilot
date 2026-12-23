@@ -182,18 +182,48 @@ def make_glowing_halo_frame(size: int, rad: float, color_rgb: tuple[int, int, in
     return Image.alpha_composite(out, core)
 
 
-def make_breathing_halo_sequence(height: int, color_hex: str, style: str, seq_dir: Path, num_frames: int = 300) -> bool:
+def sample_dominant_neon_color(clip: Path) -> tuple[int, int, int]:
+    """Extract the most vibrant dominant color from the actual video frame so the neon ring ALWAYS matches."""
+    frame_png = clip.with_suffix(".colorprobe.png")
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", str(clip), "-vframes", "1", str(frame_png)], check=False)
+    if not frame_png.exists():
+        return (217, 107, 255)
+    im = Image.open(frame_png).convert("RGB").resize((96, 54), Image.Resampling.BILINEAR)
+    frame_png.unlink(missing_ok=True)
+    # Focus on upper-center 70% where sky/lights/aurora live
+    crop = im.crop((10, 4, 86, 40))
+    best_score = -1.0
+    best_rgb = (217, 107, 255)
+    for r, g, b in crop.getdata():
+        mx, mn = max(r, g, b), min(r, g, b)
+        sat = mx - mn
+        if mx < 45 or sat < 25:
+            continue
+        score = sat * (0.6 + 0.4 * (mx / 255.0))
+        if score > best_score:
+            best_score = score
+            best_rgb = (r, g, b)
+    # Boost saturation/brightness slightly so it glows cleanly as neon
+    mx = max(best_rgb)
+    if mx > 0:
+        scale = min(255.0 / mx, 1.45)
+        best_rgb = tuple(min(255, int(c * scale)) for c in best_rgb)  # type: ignore[assignment]
+    return best_rgb
+
+
+def make_breathing_halo_sequence(height: int, color_hex: str, style: str, seq_dir: Path, num_frames: int = 300, auto_rgb: tuple[int, int, int] | None = None) -> bool:
     """Pre-render 300 jitter-free, multi-pass neon breathing halo PNGs for a 10s 30fps loop."""
     import math
     if style == "none":
         return False
-    h_str = (color_hex or "").strip().lstrip("#")
-    rgb = (217, 107, 255)
-    if len(h_str) == 6:
-        try:
-            rgb = (int(h_str[0:2], 16), int(h_str[2:4], 16), int(h_str[4:6], 16))
-        except ValueError:
-            pass
+    rgb = auto_rgb if auto_rgb is not None else (217, 107, 255)
+    if auto_rgb is None:
+        h_str = (color_hex or "").strip().lstrip("#")
+        if len(h_str) == 6:
+            try:
+                rgb = (int(h_str[0:2], 16), int(h_str[2:4], 16), int(h_str[4:6], 16))
+            except ValueError:
+                pass
 
     seq_dir.mkdir(parents=True, exist_ok=True)
     size = int(height * 0.84)
@@ -226,8 +256,9 @@ def render_body_with_corner_logo(
     import shutil
     use_dark = is_clip_corner_bright(clip, width)
     logo_img = make_trimmed_white_logo(logo_black, target_width=int(width * 0.115), dark=use_dark)
+    auto_rgb = sample_dominant_neon_color(clip) if halo_style != "none" else None
     seq_dir = out_mp4.parent / "_halo_seq"
-    has_halo = make_breathing_halo_sequence(height, halo_color, halo_style, seq_dir, num_frames=300)
+    has_halo = make_breathing_halo_sequence(height, halo_color, halo_style, seq_dir, num_frames=300, auto_rgb=auto_rgb)
 
     if not logo_img and not has_halo:
         out_mp4.write_bytes(clip.read_bytes())
@@ -239,17 +270,19 @@ def render_body_with_corner_logo(
     idx = 1
 
     if has_halo:
-        # Dreamy SleepTube background treatment: soft screen-bloom + gentle color drift + dark edge vignette
+        # Dreamy SleepTube background treatment + color-matched neon halo (hue drift applied AFTER so both stay color-locked)
         filters.append(
             f"{cur}split[bg_raw][bg_blur_in];"
             f"[bg_blur_in]gblur=sigma=14[bg_blur];"
             f"[bg_raw][bg_blur]blend=all_mode=screen:all_opacity=0.22,"
-            f"hue=h='8*sin(2*PI*t/10)':s=1.08,"
             f"vignette=angle=PI/4[bg_dreamy]"
         )
         cur = "[bg_dreamy]"
         inputs += ["-framerate", "30", "-i", str(seq_dir / "h_%04d.png")]
-        filters.append(f"{cur}[{idx}:v]overlay=x='(W-w)/2':y='(H-h)/2':shortest=1:format=auto[bg_halo]")
+        filters.append(
+            f"{cur}[{idx}:v]overlay=x='(W-w)/2':y='(H-h)/2':shortest=1:format=auto,"
+            f"hue=h='5*sin(2*PI*t/10)':s=1.06[bg_halo]"
+        )
         cur = "[bg_halo]"
         idx += 1
 
