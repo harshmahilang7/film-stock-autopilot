@@ -182,19 +182,13 @@ def make_glowing_halo_frame(size: int, rad: float, color_rgb: tuple[int, int, in
     return Image.alpha_composite(out, core)
 
 
-def sample_dominant_neon_color(clip: Path) -> tuple[int, int, int]:
-    """Extract the most vibrant dominant color from the actual video frame so the neon ring ALWAYS matches."""
-    frame_png = clip.with_suffix(".colorprobe.png")
-    subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", str(clip), "-vframes", "1", str(frame_png)], check=False)
-    if not frame_png.exists():
-        return (217, 107, 255)
-    im = Image.open(frame_png).convert("RGB").resize((96, 54), Image.Resampling.BILINEAR)
-    frame_png.unlink(missing_ok=True)
-    # Focus on upper-center 70% where sky/lights/aurora live
+def _vibrant_rgb_from_image(im: Image.Image) -> tuple[int, int, int]:
+    """Return the most vibrant dominant neon (R, G, B) from an image's upper-center region."""
+    im = im.convert("RGB").resize((96, 54), Image.Resampling.BILINEAR)
     crop = im.crop((10, 4, 86, 40))
     best_score = -1.0
     best_rgb = (217, 107, 255)
-    for r, g, b in crop.getdata():
+    for r, g, b in crop.get_flattened_data() if hasattr(crop, "get_flattened_data") else crop.getdata():
         mx, mn = max(r, g, b), min(r, g, b)
         sat = mx - mn
         if mx < 45 or sat < 25:
@@ -203,7 +197,6 @@ def sample_dominant_neon_color(clip: Path) -> tuple[int, int, int]:
         if score > best_score:
             best_score = score
             best_rgb = (r, g, b)
-    # Boost saturation/brightness slightly so it glows cleanly as neon
     mx = max(best_rgb)
     if mx > 0:
         scale = min(255.0 / mx, 1.45)
@@ -211,35 +204,82 @@ def sample_dominant_neon_color(clip: Path) -> tuple[int, int, int]:
     return best_rgb
 
 
-def make_breathing_halo_sequence(height: int, color_hex: str, style: str, seq_dir: Path, num_frames: int = 300, auto_rgb: tuple[int, int, int] | None = None) -> bool:
-    """Pre-render 300 jitter-free, multi-pass neon breathing halo PNGs for a 10s 30fps loop."""
+def sample_per_frame_neon_colors(clip: Path, num_frames: int = 300) -> list[tuple[int, int, int]]:
+    """Sample dominant neon color across the entire clip and smoothly interpolate for every frame."""
+    import shutil
+    probe_dir = clip.parent / "_color_probes"
+    shutil.rmtree(probe_dir, ignore_errors=True)
+    probe_dir.mkdir(parents=True, exist_ok=True)
+    subprocess.run(
+        ["ffmpeg", "-y", "-v", "error", "-i", str(clip), "-vf", "fps=3,scale=96:54", str(probe_dir / "p_%03d.png")],
+        check=False,
+    )
+    files = sorted(probe_dir.glob("p_*.png"))
+    if not files:
+        shutil.rmtree(probe_dir, ignore_errors=True)
+        return [(217, 107, 255)] * num_frames
+
+    key_rgbs = [_vibrant_rgb_from_image(Image.open(f)) for f in files]
+    shutil.rmtree(probe_dir, ignore_errors=True)
+
+    # Smooth keyframes cyclically so 10s loop wrap-around has zero color jump
+    k_len = len(key_rgbs)
+    smoothed = []
+    for idx in range(k_len):
+        p_rgb = key_rgbs[(idx - 1) % k_len]
+        c_rgb = key_rgbs[idx]
+        n_rgb = key_rgbs[(idx + 1) % k_len]
+        smoothed.append((
+            (p_rgb[0] + 2 * c_rgb[0] + n_rgb[0]) // 4,
+            (p_rgb[1] + 2 * c_rgb[1] + n_rgb[1]) // 4,
+            (p_rgb[2] + 2 * c_rgb[2] + n_rgb[2]) // 4,
+        ))
+
+    out: list[tuple[int, int, int]] = []
+    for i in range(num_frames):
+        pos = (i / num_frames) * k_len
+        i0 = int(pos) % k_len
+        i1 = (i0 + 1) % k_len
+        frac = pos - int(pos)
+        c0, c1 = smoothed[i0], smoothed[i1]
+        out.append((
+            int(c0[0] + (c1[0] - c0[0]) * frac),
+            int(c0[1] + (c1[1] - c0[1]) * frac),
+            int(c0[2] + (c1[2] - c0[2]) * frac),
+        ))
+    return out
+
+
+def make_breathing_halo_sequence(
+    height: int,
+    color_hex: str,
+    style: str,
+    seq_dir: Path,
+    num_frames: int = 300,
+    per_frame_rgbs: list[tuple[int, int, int]] | None = None,
+) -> bool:
+    """Pre-render 300 jitter-free, multi-pass neon breathing halo PNGs with dynamic per-frame color tracking."""
     import math
     if style == "none":
         return False
-    rgb = auto_rgb if auto_rgb is not None else (217, 107, 255)
-    if auto_rgb is None:
-        h_str = (color_hex or "").strip().lstrip("#")
-        if len(h_str) == 6:
-            try:
-                rgb = (int(h_str[0:2], 16), int(h_str[2:4], 16), int(h_str[4:6], 16))
-            except ValueError:
-                pass
+    fallback_rgb = (217, 107, 255)
+    h_str = (color_hex or "").strip().lstrip("#")
+    if len(h_str) == 6:
+        try:
+            fallback_rgb = (int(h_str[0:2], 16), int(h_str[2:4], 16), int(h_str[4:6], 16))
+        except ValueError:
+            pass
 
     seq_dir.mkdir(parents=True, exist_ok=True)
     size = int(height * 0.84)
     base_rad = size * 0.35
 
-    # Render first 150 frames (half-cycle) and mirror for seamless 300-frame breathing loop
-    half = num_frames // 2
-    for i in range(half + 1):
+    for i in range(num_frames):
         phase = math.sin(2.0 * math.pi * i / num_frames)
         rad = base_rad * (1.0 + 0.045 * phase)
+        rgb = per_frame_rgbs[i] if (per_frame_rgbs and i < len(per_frame_rgbs)) else fallback_rgb
         frame = make_glowing_halo_frame(size, rad, rgb, style)
         frame.save(seq_dir / f"h_{i:04d}.png")
-
-    for i in range(half + 1, num_frames):
-        mirror_i = num_frames - i
-        (seq_dir / f"h_{i:04d}.png").write_bytes((seq_dir / f"h_{mirror_i:04d}.png").read_bytes())
     return True
 
 
@@ -256,9 +296,9 @@ def render_body_with_corner_logo(
     import shutil
     use_dark = is_clip_corner_bright(clip, width)
     logo_img = make_trimmed_white_logo(logo_black, target_width=int(width * 0.115), dark=use_dark)
-    auto_rgb = sample_dominant_neon_color(clip) if halo_style != "none" else None
+    per_frame_rgbs = sample_per_frame_neon_colors(clip, num_frames=300) if halo_style != "none" else None
     seq_dir = out_mp4.parent / "_halo_seq"
-    has_halo = make_breathing_halo_sequence(height, halo_color, halo_style, seq_dir, num_frames=300, auto_rgb=auto_rgb)
+    has_halo = make_breathing_halo_sequence(height, halo_color, halo_style, seq_dir, num_frames=300, per_frame_rgbs=per_frame_rgbs)
 
     if not logo_img and not has_halo:
         out_mp4.write_bytes(clip.read_bytes())
