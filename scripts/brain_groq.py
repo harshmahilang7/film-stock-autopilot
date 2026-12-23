@@ -94,6 +94,75 @@ def fetch_youtube_trends(seed: str) -> list[str]:
     return []
 
 
+def format_youtube_description(idea: dict) -> str:
+    """Guarantee a clean, multi-section SleepTube-style formatted YouTube description."""
+    import re
+    raw = str(idea.get("description", "")).replace("\\n", "\n").strip()
+    freq = str(idea.get("frequencies", "3.2 Hz")).strip()
+    title = str(idea.get("title", "Deep Sleep Music")).strip()
+
+    # Extract hashtags from raw or build clean defaults
+    found_tags = re.findall(r"#[A-Za-z0-9_]+", raw)
+    if len(found_tags) < 5:
+        found_tags = [
+            "#SleepMusic", "#BinauralBeats", "#DeltaWaves", "#InsomniaRelief",
+            "#DeepSleep", "#HealingFrequencies", "#AmbientMusic", "#FilmstockHD",
+        ]
+    hashtags_line = " ".join(dict.fromkeys(found_tags[:10]))
+
+    # Strip trailing hashtag line & inline chapter soup from body so sections stay crisp
+    body = re.sub(r"(?:#[A-Za-z0-9_]+\s*){2,}$", "", raw).strip()
+    body = re.sub(r"\s*(\d{2}:\d{2}:\d{2}\s*[–—-]?\s*)", r"\n\1", body).strip()
+    # Ensure double line breaks between paragraphs if model returned single-spaced or dense text
+    paras = [p.strip() for p in re.split(r"\n{2,}", body) if p.strip()]
+    if len(paras) <= 1 and len(body) > 220:
+        sentences = re.split(r"(?<=[.!?])\s+", body)
+        mid = max(1, len(sentences) // 2)
+        paras = [" ".join(sentences[:mid]), " ".join(sentences[mid:])]
+
+    # Separate chapters if present, otherwise generate clean 8h vertical chapters
+    chapter_lines = [ln.strip() for ln in body.splitlines() if re.match(r"^\d{1,2}:\d{2}:\d{2}\b", ln.strip())]
+    if len(chapter_lines) < 3:
+        chapter_lines = [
+            f"00:00:00 — Welcome & Gentle Drift Off ({freq})",
+            "00:30:00 — Deep Immersion & Mind Quieting",
+            "02:00:00 — Restorative Non-REM Sleep Phase",
+            "04:00:00 — Mid-Night Deep Delta Continuity",
+            "06:00:00 — Pre-Dawn Tranquil Ambient Flow",
+            "07:59:55 — Gentle Awakening & Outro",
+        ]
+
+    clean_paras = []
+    for p in paras:
+        lines = [ln.strip() for ln in p.splitlines() if not re.match(r"^\d{1,2}:\d{2}:\d{2}\b", ln.strip()) and ln.strip().lower() != "chapters:"]
+        if lines:
+            clean_paras.append(" ".join(lines))
+    intro_block = "\n\n".join(clean_paras[:2]) if clean_paras else f"Drift into deep, restorative sleep with {title}."
+
+    sections = [
+        intro_block,
+        (
+            "🎧 HOW TO LISTEN\n"
+            "• Headphones recommended for full stereo binaural beat entrainment (works softly on speakers too).\n"
+            "• Keep volume comfortable and low to avoid ear fatigue overnight.\n"
+            "• 100% original ambient soundscape — seamless 8-hour playback with zero sudden volume spikes."
+        ),
+        "⏱️ CHAPTERS (8 HOURS)\n" + "\n".join(chapter_lines),
+        (
+            "✨ ABOUT THIS SESSION\n"
+            f"Crafted around {freq} brainwave entrainment paired with warm evolving ambient pads to ease overthinking, "
+            "lower stress, and support uninterrupted overnight rest."
+        ),
+        (
+            "⚠️ DISCLAIMER\n"
+            "This audio is intended for relaxation and sleep ambience only and is not a medical or clinical treatment. "
+            "Stop listening immediately if you experience any discomfort."
+        ),
+        hashtags_line,
+    ]
+    return "\n\n".join(sections)[:4900]
+
+
 def generate_idea(api_key: str, recent_titles: list[str], winners: list[dict]) -> dict:
     """Call Groq openai/gpt-oss-120b with Analytics + History + Trends to pick the best new 8h idea."""
     seeds = [
@@ -173,6 +242,7 @@ def generate_idea(api_key: str, recent_titles: list[str], winners: list[dict]) -
     ))
     if not is_illustrated or is_realistic:
         idea["halo_style"] = "none"
+    idea["description"] = format_youtube_description(idea)
     return idea
 
 
