@@ -1,0 +1,46 @@
+name: Flow Smoke Test (Film Stock)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  smoke-flow:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install gflow-cli & Chrome
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq xvfb >/dev/null
+          wget -q https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb
+          sudo apt-get install -y -qq ./google-chrome-stable_current_amd64.deb >/dev/null || true
+          rm -f google-chrome-stable_current_amd64.deb
+          pip install --no-cache-dir -q gflow-cli>=0.120.0 playwright>=1.48.0
+          playwright install chromium --with-deps >/dev/null || playwright install chromium
+
+      - name: Restore & hydrate gflow-session
+        env:
+          GH_TOKEN: ${{ secrets.GFLOW_HUB_TOKEN || github.token }}
+          GFLOW_ENC_KEY: ${{ secrets.GFLOW_ENC_KEY }}
+          GFLOW_HUB_REPO: ${{ vars.GFLOW_HUB_REPO || 'harshmahilang7/gflow-hub' }}
+        run: |
+          gh release download gflow-session --repo "$GFLOW_HUB_REPO" -p gflow_linux.tgz.enc -D /tmp
+          mkdir -p "$HOME/.local/share/gflow-cli"
+          openssl enc -d -aes-256-cbc -pbkdf2 -in /tmp/gflow_linux.tgz.enc -out /tmp/gflow_linux.tgz -pass env:GFLOW_ENC_KEY
+          tar -xzf /tmp/gflow_linux.tgz -C "$HOME/.local/share/gflow-cli"
+          rm -f /tmp/gflow_linux.tgz.enc /tmp/gflow_linux.tgz
+          python scripts/hydrate_gflow_linux.py
+          gflow auth status --profile mahilangharsh4 || true
+          GFLOW_CLI_WIRE_READS=1 gflow credits list --json || true
+
+      - name: Test 0-credit nano2 image generation via Google Flow
+        run: |
+          xvfb-run -a gflow image t2i "serene cosmic aurora above calm night lake, 16:9 landscape" \
+            --profile mahilangharsh4 --model nano2 --aspect 16:9 --out-file /tmp/smoke_filmstock.png --json
+          ls -lh /tmp/smoke_filmstock.png
