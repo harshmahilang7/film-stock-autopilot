@@ -36,11 +36,11 @@ jobs:
           tar -xzf /tmp/gflow_linux.tgz -C "$HOME/.local/share/gflow-cli"
           rm -f /tmp/gflow_linux.tgz.enc /tmp/gflow_linux.tgz
           python scripts/hydrate_gflow_linux.py
-          gflow auth status --profile mahilangharsh4 || true
+          gflow auth status --profile iamkavyanairr || true
           GFLOW_CLI_WIRE_READS=1 gflow credits list --json || true
 
       - name: Test 0-credit nano2 image generation via Google Flow
         run: |
           xvfb-run -a gflow image t2i "serene cosmic aurora above calm night lake, 16:9 landscape" \
-            --profile mahilangharsh4 --model nano2 --aspect 16:9 --out-file /tmp/smoke_filmstock.png --json
+            --profile iamkavyanairr --model nano2 --aspect 16:9 --out-file /tmp/smoke_filmstock.png --json
           ls -lh /tmp/smoke_filmstock.png
