@@ -8,10 +8,13 @@
 import argparse
 import json
 import os
+import random
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
+import time
 import urllib.parse
 from pathlib import Path
 
@@ -380,9 +383,66 @@ def _summarize_gflow_error(stdout: str, stderr: str) -> tuple[str, str]:
     return "", tail
 
 
+_WAF_TOKENS = ("WafRejectionError", "PUBLIC_ERROR_UNUSUAL_ACTIVITY", "account-safety")
+
+
+def _gflow_has_display() -> bool:
+    """Return True when a desktop/Xvfb display is available for headed Chrome."""
+    return sys.platform != "linux" or bool(os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"))
+
+
+def _gflow_env() -> dict[str, str]:
+    """Build gflow subprocess env favoring real headed Chrome + conservative pacing."""
+    env = dict(os.environ)
+    env["GFLOW_CLI_WIRE_READS"] = "1"
+    env.setdefault("GFLOW_CLI_JITTER_RANGE", "10-30")
+    if _gflow_has_display():
+        env["GFLOW_CLI_BROWSER_VISIBILITY"] = "headed"
+    return env
+
+
+def _gflow_vis_args() -> list[str]:
+    """Return explicit CLI visibility flags when a display is present."""
+    return ["--browser-visibility", "headed"] if _gflow_has_display() else []
+
+
+def _is_gflow_waf(returncode: int, stdout: str, stderr: str) -> bool:
+    """Detect Flow WAF / unusual-activity refusals cleanly without hammering."""
+    combined = (stdout or "") + "\n" + (stderr or "")
+    return returncode == 10 or any(tok in combined for tok in _WAF_TOKENS)
+
+
+def _mark_gflow_waf_hit() -> None:
+    """Signal workflow lock client to escalate global cooldown to 45m on WAF refusal."""
+    marker = Path("/tmp/gflow_waf_hit")
+    try:
+        marker.parent.mkdir(parents=True, exist_ok=True)
+        marker.write_text("waf_403\n", encoding="utf-8")
+    except Exception:
+        pass
+
+
+def _pick_existing_flow_project(gflow_bin: str, env: dict[str, str]) -> str:
+    """Reuse an existing Flow project to avoid daily project-creation bot churn."""
+    try:
+        res = subprocess.run(
+            [gflow_bin, "project", "list", "--limit", "5", "--json"],
+            capture_output=True, text=True, timeout=20, env=env,
+        )
+        if res.returncode == 0 and res.stdout:
+            payload = _parse_gflow_json(res.stdout) or {}
+            for pr in payload.get("projects") or []:
+                pid = str(pr.get("project_id") or "").strip()
+                if pid:
+                    return pid
+    except Exception:
+        pass
+    return ""
+
+
 def _check_gflow_credits(gflow_bin: str) -> int | None:
     """Query remaining Google Flow credits via gflow credits list --json (best-effort)."""
-    env = dict(os.environ, GFLOW_CLI_WIRE_READS="1")
+    env = _gflow_env()
     try:
         res = subprocess.run(
             [gflow_bin, "credits", "list", "--json"],
@@ -453,28 +513,46 @@ def generate_via_gflow(
         print("[gflow] gflow CLI not found on PATH.")
         return False
 
+    env = _gflow_env()
+    vis_args = _gflow_vis_args()
+    project_id = _pick_existing_flow_project(gflow_bin, env)
+    if project_id:
+        print(f"[gflow] Reusing existing Flow project {project_id}.")
+
     try:
-        print("[gflow] Generating 16:9 image via nano2 (daily quota, 0 credits)...")
-        r_img = subprocess.run(
-            [gflow_bin, "image", "t2i", image_prompt, "--model", "nano2", "--aspect", "16:9", "--out-file", str(base_image), "--json"],
-            capture_output=True, text=True, timeout=600,
-        )
+        print(f"[gflow] Generating 16:9 image via nano2 (daily quota, 0 credits, vis={'headed' if vis_args else 'auto'})...")
+        t2i_cmd = [
+            gflow_bin, "image", "t2i", image_prompt,
+            "--model", "nano2", "--aspect", "16:9", *vis_args,
+            "--out-file", str(base_image), "--json",
+        ]
+        if project_id:
+            t2i_cmd.extend(["--project", project_id])
+        r_img = subprocess.run(t2i_cmd, capture_output=True, text=True, timeout=600, env=env)
         if r_img.returncode != 0 or not base_image.exists():
             err_cls, summary = _summarize_gflow_error(r_img.stdout, r_img.stderr)
             print(f"[gflow] Image failed (exit {r_img.returncode}, class={err_cls or 'unknown'}): {summary}")
+            if _is_gflow_waf(r_img.returncode, r_img.stdout, r_img.stderr):
+                _mark_gflow_waf_hit()
+                print("[gflow] WAF refusal detected; stopping Flow calls and switching cleanly to fallback.")
             return False
 
         # Try credit-free Flow 2K image upscale when media_name is returned
         img_meta = _parse_gflow_json(r_img.stdout or "") or {}
         img_list = img_meta.get("images") or []
         media_name = img_list[0].get("media_name") if isinstance(img_list, list) and img_list and isinstance(img_list[0], dict) else None
+        eff_pid = str(img_meta.get("project_id") or project_id or "").strip()
         if media_name:
+            time.sleep(random.uniform(8.0, 14.0))
             with tempfile.TemporaryDirectory() as up_dir:
-                r_up = subprocess.run(
-                    [gflow_bin, "image", "upscale", str(media_name), "--scale", "2k", "--out", up_dir, "--json"],
-                    capture_output=True, text=True, timeout=300,
-                )
-                if r_up.returncode == 0:
+                up_cmd = [gflow_bin, "image", "upscale", str(media_name), "--scale", "2k", *vis_args, "--out", up_dir, "--json"]
+                if eff_pid:
+                    up_cmd.extend(["--project", eff_pid])
+                r_up = subprocess.run(up_cmd, capture_output=True, text=True, timeout=300, env=env)
+                if _is_gflow_waf(r_up.returncode, r_up.stdout, r_up.stderr):
+                    _mark_gflow_waf_hit()
+                    print("[gflow] WAF warning during 2K upscale; keeping 1K Flow image and stopping extra Flow requests.")
+                elif r_up.returncode == 0:
                     up_files = sorted(
                         p for p in Path(up_dir).rglob("*")
                         if p.is_file() and p.suffix.lower() in {".png", ".jpg", ".jpeg", ".webp"}
@@ -486,6 +564,10 @@ def generate_via_gflow(
         if watermark:
             watermark.clean_image(base_image)
         _crop_to_16_9(base_image, base_image, min_width=1920)
+
+        if Path("/tmp/gflow_waf_hit").exists():
+            generate_clean_motion_clip(base_image, out_video, logo_path)
+            return True
 
         # Pre-check Flow video credits: omni/veo i2v requires credits (0-credit nano2 image stays preserved on fallback!)
         credits = _check_gflow_credits(gflow_bin)
@@ -499,6 +581,7 @@ def generate_via_gflow(
                 generate_clean_motion_clip(base_image, out_video, logo_path)
                 return True
 
+        time.sleep(random.uniform(8.0, 14.0))
         clip_dur = "8" if video_model == "veo-lite" else "10"
         print(f"[gflow] Generating {clip_dur}s seamless video via {video_model}...")
         # Pass a 1920x1080 input frame to i2v while keeping high-res base_image for thumbnail/fallback
@@ -510,21 +593,29 @@ def generate_via_gflow(
                 "--initial-frame", str(i2v_frame), "--end-frame", str(i2v_frame),
                 motion_prompt, "--aspect", "16:9", "--model", video_model,
                 "--duration", clip_dur, "--resolution", "720p", "--max-credits", "50",
-                "--out-file", str(out_video), "--json",
+                *vis_args, "--out-file", str(out_video), "--json",
             ]
-            r_vid = subprocess.run(cmd, capture_output=True, text=True, timeout=1200)
+            if eff_pid:
+                cmd.extend(["--project", eff_pid])
+            r_vid = subprocess.run(cmd, capture_output=True, text=True, timeout=1200, env=env)
             vid_out = (r_vid.stderr or "") + "\n" + (r_vid.stdout or "")
-            if r_vid.returncode in (11, 23, 28) and '"charged": "no"' in vid_out:
+            if _is_gflow_waf(r_vid.returncode, r_vid.stdout, r_vid.stderr):
+                _mark_gflow_waf_hit()
+            elif r_vid.returncode in (11, 23, 28) and '"charged": "no"' in vid_out:
                 print("[gflow] Retrying with start-frame only...")
                 cmd_fb = [
                     gflow_bin, "video", "i2v",
                     "--initial-frame", str(i2v_frame),
                     motion_prompt, "--aspect", "16:9", "--model", video_model,
                     "--duration", clip_dur, "--resolution", "720p", "--max-credits", "50",
-                    "--out-file", str(out_video), "--json",
+                    *vis_args, "--out-file", str(out_video), "--json",
                 ]
-                r_vid = subprocess.run(cmd_fb, capture_output=True, text=True, timeout=1200)
+                if eff_pid:
+                    cmd_fb.extend(["--project", eff_pid])
+                r_vid = subprocess.run(cmd_fb, capture_output=True, text=True, timeout=1200, env=env)
                 vid_out = (r_vid.stderr or "") + "\n" + (r_vid.stdout or "")
+                if _is_gflow_waf(r_vid.returncode, r_vid.stdout, r_vid.stderr):
+                    _mark_gflow_waf_hit()
         finally:
             i2v_frame.unlink(missing_ok=True)
 
@@ -534,6 +625,10 @@ def generate_via_gflow(
             # Exit 37 = InsufficientCreditsError (or free quota exhausted): never discard a good nano2 image!
             if r_vid.returncode == 37 or "credit" in err_cls.lower() or "credit" in summary.lower():
                 print("[gflow] Flow credits exhausted; keeping nano2 Flow image and rendering seamless 2K motion clip.")
+                generate_clean_motion_clip(base_image, out_video, logo_path)
+                return True
+            if Path("/tmp/gflow_waf_hit").exists():
+                print("[gflow] Flow WAF hit on video; keeping nano2 Flow image and rendering seamless 2K motion clip.")
                 generate_clean_motion_clip(base_image, out_video, logo_path)
                 return True
             return False
@@ -546,13 +641,16 @@ def generate_via_gflow(
             m_uuid = re.search(r'"media_name"\s*:\s*"([0-9a-f-]{36})"', vid_out)
             vid_media = m_uuid.group(1) if m_uuid else None
         if vid_media:
+            time.sleep(random.uniform(6.0, 10.0))
             with tempfile.TemporaryDirectory() as vup_dir:
                 print(f"[gflow] Upscaling video {vid_media} to 1080p (free)...")
-                r_vup = subprocess.run(
-                    [gflow_bin, "video", "upscale", vid_media, "--scale", "1080p", "--out", vup_dir, "--json"],
-                    capture_output=True, text=True, timeout=600,
-                )
-                if r_vup.returncode == 0:
+                vup_cmd = [gflow_bin, "video", "upscale", vid_media, "--scale", "1080p", *vis_args, "--out", vup_dir, "--json"]
+                if eff_pid:
+                    vup_cmd.extend(["--project", eff_pid])
+                r_vup = subprocess.run(vup_cmd, capture_output=True, text=True, timeout=600, env=env)
+                if _is_gflow_waf(r_vup.returncode, r_vup.stdout, r_vup.stderr):
+                    _mark_gflow_waf_hit()
+                elif r_vup.returncode == 0:
                     mp4s = sorted(Path(vup_dir).rglob("*.mp4"))
                     if mp4s:
                         shutil.copyfile(mp4s[0], out_video)

@@ -37,10 +37,12 @@ jobs:
           rm -f /tmp/gflow_linux.tgz.enc /tmp/gflow_linux.tgz
           python scripts/hydrate_gflow_linux.py
           gflow auth status --profile iamkavyanairr || true
-          GFLOW_CLI_WIRE_READS=1 gflow credits list --json || true
+          xvfb-run -a env GFLOW_CLI_WIRE_READS=1 gflow credits list --json || true
 
       - name: Test 0-credit nano2 image generation via Google Flow
         run: |
-          xvfb-run -a gflow image t2i "serene cosmic aurora above calm night lake, 16:9 landscape" \
-            --profile iamkavyanairr --model nano2 --aspect 16:9 --out-file /tmp/smoke_filmstock.png --json
+          xvfb-run -a env GFLOW_CLI_BROWSER_VISIBILITY=headed GFLOW_CLI_JITTER_RANGE=10-30 \
+            gflow image t2i "serene cosmic aurora above calm night lake, 16:9 landscape" \
+            --profile iamkavyanairr --model nano2 --aspect 16:9 --browser-visibility headed \
+            --out-file /tmp/smoke_filmstock.png --json
           ls -lh /tmp/smoke_filmstock.png

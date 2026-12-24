@@ -150,7 +150,7 @@ jobs:
         run: |
           STRICT_FLAG=""
           if [ "${{ github.event.inputs.strict_gflow }}" = "true" ]; then STRICT_FLAG="--strict-gflow"; fi
-          xvfb-run -a python scripts/generate_media.py \
+          xvfb-run -a env GFLOW_CLI_BROWSER_VISIBILITY=headed GFLOW_CLI_JITTER_RANGE=10-30 python scripts/generate_media.py \
             --mode "${{ github.event.inputs.mode || 'gflow' }}" \
             $STRICT_FLAG \
             --title "$JOB_TITLE" \
@@ -174,7 +174,9 @@ jobs:
           GFLOW_HUB_REPO: ${{ vars.GFLOW_HUB_REPO }}
         run: |
           if [ -f /tmp/gflow_lock.py ]; then
-            python /tmp/gflow_lock.py release --bot filmstock --cooldown-minutes 5
+            COOLDOWN=5
+            if [ -f /tmp/gflow_waf_hit ]; then COOLDOWN=45; fi
+            python /tmp/gflow_lock.py release --bot filmstock --cooldown-minutes "$COOLDOWN"
           fi
 
       - name: Assemble full-length video via ffmpeg
