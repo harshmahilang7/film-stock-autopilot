@@ -1,9 +1,9 @@
 name: FILM_STOCK Cloud Autopilot
 
 on:
-  # Safe daily window: 05:00 UTC (10:30 AM IST) — 6+ hours away from systemupdate-bot's cron slots
+  # Off-peak daily window: 05:17 UTC (10:47 AM IST) — avoids :00 top-of-hour GitHub queue delays
   schedule:
-    - cron: "0 5 * * *"
+    - cron: "17 5 * * *"
   repository_dispatch:
     types: [generate_video]
   workflow_dispatch:
@@ -56,6 +56,10 @@ on:
         description: "Google Flow video model (omni-1.2-flash or veo-lite)"
         required: false
         default: "omni-1.2-flash"
+      strict_gflow:
+        description: "Fail instead of falling back to Cloudflare Flux when Google Flow is unavailable"
+        required: false
+        default: "false"
       row_id:
         description: "Google Sheet row ID (optional)"
         required: false
@@ -98,6 +102,8 @@ jobs:
             openssl enc -d -aes-256-cbc -pbkdf2 -in /tmp/gflow_linux.tgz.enc -out /tmp/gflow_linux.tgz -pass env:GFLOW_ENC_KEY
             tar -xzf /tmp/gflow_linux.tgz -C ~/.local/share/gflow-cli
             rm -f /tmp/gflow_linux.tgz.enc /tmp/gflow_linux.tgz
+            python scripts/hydrate_gflow_linux.py
+            gflow auth status || true
           fi
 
       - name: Resolve job parameters
@@ -142,9 +148,11 @@ jobs:
           FREESOUND_API_KEY: ${{ secrets.FREESOUND_API_KEY }}
           MODAL_WEBHOOK_URL: ${{ secrets.MODAL_WEBHOOK_URL }}
         run: |
+          STRICT_FLAG=""
+          if [ "${{ github.event.inputs.strict_gflow }}" = "true" ]; then STRICT_FLAG="--strict-gflow"; fi
           xvfb-run -a python scripts/generate_media.py \
             --mode "${{ github.event.inputs.mode || 'gflow' }}" \
-            --strict-gflow \
+            $STRICT_FLAG \
             --title "$JOB_TITLE" \
             --image-prompt "$JOB_IMAGE_PROMPT" \
             --video-prompt "$JOB_VIDEO_PROMPT" \

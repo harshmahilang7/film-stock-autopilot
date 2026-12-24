@@ -109,17 +109,29 @@ def main() -> None:
             "privacyStatus": "private",
             "publishAt": publish_at,
             "selfDeclaredMadeForKids": False,
+            "containsSyntheticMedia": True,
         },
     }
 
-    media = MediaFileUpload(args.video, chunksize=8 * 1024 * 1024, resumable=True)
-    request = youtube.videos().insert(part="snippet,status", body=body, media_body=media)
+    def _run_insert(upload_body: dict) -> dict:
+        media = MediaFileUpload(args.video, chunksize=8 * 1024 * 1024, resumable=True)
+        request = youtube.videos().insert(part="snippet,status", body=upload_body, media_body=media)
+        resp = None
+        while resp is None:
+            status, resp = request.next_chunk()
+            if status:
+                print(f"[youtube] Upload: {int(status.progress() * 100)}%")
+        return resp
 
-    response = None
-    while response is None:
-        status, response = request.next_chunk()
-        if status:
-            print(f"[youtube] Upload: {int(status.progress() * 100)}%")
+    try:
+        response = _run_insert(body)
+    except Exception as exc:
+        if "containsSyntheticMedia" in body.get("status", {}) and "synthetic" in str(exc).lower():
+            print("[youtube] Retrying upload without containsSyntheticMedia field...")
+            body["status"].pop("containsSyntheticMedia", None)
+            response = _run_insert(body)
+        else:
+            raise
 
     video_id = response["id"]
     print(f"[youtube] Uploaded ID={video_id} | Scheduled={publish_at}")

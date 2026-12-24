@@ -6,9 +6,12 @@
 """
 
 import argparse
+import json
 import os
 import re
+import shutil
 import subprocess
+import tempfile
 import urllib.parse
 from pathlib import Path
 
@@ -314,18 +317,121 @@ def fetch_pexels_video(query: str, out_path: Path, base_image_out: Path) -> bool
 
 
 def generate_clean_motion_clip(base_image: Path, out_path: Path, logo_path: Path) -> None:
-    """Zero-shake 2K (2560x1440) 10s clip from crisp AI image."""
-    print("[video] Generating zero-shake 2K (2560x1440) clip...")
+    """Zero-shake, seamless-loop 2K (2560x1440) 10s gentle breathing-zoom clip from crisp AI image."""
+    print("[video] Generating seamless 2K (2560x1440) gentle breathing-motion clip...")
+    vf = (
+        "scale=5120:2880:flags=lanczos:force_original_aspect_ratio=increase,"
+        "crop=5120:2880,"
+        "zoompan=z='1+0.032*(0.5-0.5*cos(2*PI*on/300))':"
+        "x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':"
+        "d=300:s=2560x1440:fps=30,"
+        "unsharp=5:5:0.35:5:5:0.0,format=yuv420p"
+    )
     subprocess.run(
         [
-            "ffmpeg", "-y", "-loop", "1", "-i", str(base_image),
-            "-vf", "scale=2560:1440:flags=lanczos:force_original_aspect_ratio=increase,crop=2560:1440,unsharp=5:5:0.35:5:5:0.0,fps=30,format=yuv420p",
-            "-t", "10", "-c:v", "libx264", "-preset", "medium", "-crf", "22",
-            "-maxrate", "3000k", "-bufsize", "6000k", "-an", str(out_path),
+            "ffmpeg", "-y", "-i", str(base_image),
+            "-vf", vf,
+            "-t", "10", "-c:v", "libx264", "-preset", "medium", "-crf", "18",
+            "-maxrate", "8000k", "-bufsize", "16000k", "-an", str(out_path),
         ],
         check=True,
     )
-    print(f"[video] Saved zero-shake 2K clip: {out_path}")
+    print(f"[video] Saved seamless 2K clip: {out_path}")
+
+
+def _parse_gflow_json(text: str) -> dict | None:
+    """Extract JSON payload printed by gflow --json (tolerating log lines around it)."""
+    raw = (text or "").strip()
+    if not raw:
+        return None
+    try:
+        obj = json.loads(raw)
+        if isinstance(obj, dict):
+            return obj
+    except json.JSONDecodeError:
+        pass
+    m = re.search(r"\{.*\}", raw, re.DOTALL)
+    if m:
+        try:
+            obj = json.loads(m.group(0))
+            if isinstance(obj, dict):
+                return obj
+        except json.JSONDecodeError:
+            pass
+    return None
+
+
+def _summarize_gflow_error(stdout: str, stderr: str) -> tuple[str, str]:
+    """Return (error_class, readable_summary) from gflow CLI output."""
+    combined = ((stderr or "") + "\n" + (stdout or "")).strip()
+    payload = _parse_gflow_json(stderr or "") or _parse_gflow_json(stdout or "") or _parse_gflow_json(combined)
+    if payload:
+        err = payload.get("error") if isinstance(payload.get("error"), dict) else payload
+        cls = str(err.get("class") or err.get("type") or err.get("code") or "")
+        title = str(err.get("title") or err.get("message") or "")
+        detail = str(err.get("detail") or "")
+        action = str(err.get("next_action") or "")
+        parts = [p for p in [cls, title, detail] if p]
+        if action:
+            parts.append(f"next_action={action}")
+        if parts:
+            return cls, " | ".join(parts)
+    tail = combined[-400:].replace("\n", " ").strip()
+    return "", tail
+
+
+def _check_gflow_credits(gflow_bin: str) -> int | None:
+    """Query remaining Google Flow credits via gflow credits list --json (best-effort)."""
+    env = dict(os.environ, GFLOW_CLI_WIRE_READS="1")
+    try:
+        res = subprocess.run(
+            [gflow_bin, "credits", "list", "--json"],
+            capture_output=True, text=True, timeout=60, env=env,
+        )
+    except Exception:
+        return None
+    if res.returncode != 0:
+        return None
+    payload = _parse_gflow_json(res.stdout or "")
+    if not payload:
+        return None
+
+    def _find_int(node: object) -> int | None:
+        if isinstance(node, dict):
+            for key in ("remaining", "credits_remaining", "available_credits", "balance", "credits"):
+                val = node.get(key)
+                if isinstance(val, (int, float)) and not isinstance(val, bool):
+                    return int(val)
+            for v in node.values():
+                found = _find_int(v)
+                if found is not None:
+                    return found
+        elif isinstance(node, list):
+            for item in node:
+                found = _find_int(item)
+                if found is not None:
+                    return found
+        return None
+
+    return _find_int(payload)
+
+
+def _crop_to_16_9(src: Path, dest: Path, min_width: int = 1920) -> None:
+    """Center-crop image to 16:9 and save at native resolution >= min_width (up to 2560x1440)."""
+    im = Image.open(src).convert("RGB")
+    w, h = im.size
+    target_ratio = 16 / 9
+    if w / h < target_ratio:
+        new_h = int(w / target_ratio)
+        top = (h - new_h) // 2
+        im = im.crop((0, top, w, top + new_h))
+    else:
+        new_w = int(h * target_ratio)
+        left = (w - new_w) // 2
+        im = im.crop((left, 0, left + new_w, h))
+    out_w = 2560 if im.width >= 2400 else max(min_width, im.width)
+    out_h = round(out_w * 9 / 16)
+    im.resize((out_w, out_h), Image.Resampling.LANCZOS).save(dest)
 
 
 def generate_via_gflow(
@@ -336,8 +442,7 @@ def generate_via_gflow(
     logo_path: Path,
     video_model: str = "omni-1.2-flash",
 ) -> bool:
-    """Primary: Google Flow via gflow-cli (nano2 + omni-1.2-flash or veo-lite + free 1080p upscale)."""
-    import shutil
+    """Primary: Google Flow (0-credit nano2 + free 2K upscale; omni-1.2-flash/veo-lite if credits>=15 else seamless 2K loop)."""
     try:
         import watermark
     except ImportError:
@@ -355,45 +460,103 @@ def generate_via_gflow(
             capture_output=True, text=True, timeout=600,
         )
         if r_img.returncode != 0 or not base_image.exists():
-            print(f"[gflow] Image failed (exit {r_img.returncode}): {(r_img.stderr or r_img.stdout)[-300:]}")
+            err_cls, summary = _summarize_gflow_error(r_img.stdout, r_img.stderr)
+            print(f"[gflow] Image failed (exit {r_img.returncode}, class={err_cls or 'unknown'}): {summary}")
             return False
+
+        # Try credit-free Flow 2K image upscale when media_name is returned
+        img_meta = _parse_gflow_json(r_img.stdout or "") or {}
+        img_list = img_meta.get("images") or []
+        media_name = img_list[0].get("media_name") if isinstance(img_list, list) and img_list and isinstance(img_list[0], dict) else None
+        if media_name:
+            with tempfile.TemporaryDirectory() as up_dir:
+                r_up = subprocess.run(
+                    [gflow_bin, "image", "upscale", str(media_name), "--scale", "2k", "--out", up_dir, "--json"],
+                    capture_output=True, text=True, timeout=300,
+                )
+                if r_up.returncode == 0:
+                    up_files = sorted(
+                        p for p in Path(up_dir).rglob("*")
+                        if p.is_file() and p.suffix.lower() in {".png", ".jpg", ".jpeg", ".webp"}
+                    )
+                    if up_files:
+                        shutil.copyfile(up_files[0], base_image)
+                        print(f"[gflow] Upscaled Flow base image to 2K ({up_files[0].name}).")
 
         if watermark:
             watermark.clean_image(base_image)
-        Image.open(base_image).convert("RGB").resize((1920, 1080), Image.Resampling.LANCZOS).save(base_image)
+        _crop_to_16_9(base_image, base_image, min_width=1920)
+
+        # Pre-check Flow video credits: omni/veo i2v requires credits (0-credit nano2 image stays preserved on fallback!)
+        credits = _check_gflow_credits(gflow_bin)
+        if credits is not None:
+            print(f"[gflow] Flow credits available: {credits}")
+            if credits < 15:
+                print(
+                    f"[gflow] Insufficient credits ({credits} < 15) for {video_model}; "
+                    "keeping Flow 2K image and rendering seamless 2K motion loop instead of failing."
+                )
+                generate_clean_motion_clip(base_image, out_video, logo_path)
+                return True
 
         clip_dur = "8" if video_model == "veo-lite" else "10"
         print(f"[gflow] Generating {clip_dur}s seamless video via {video_model}...")
-        cmd = [
-            gflow_bin, "video", "i2v",
-            "--initial-frame", str(base_image), "--end-frame", str(base_image),
-            motion_prompt, "--aspect", "16:9", "--model", video_model,
-            "--duration", clip_dur, "--resolution", "720p", "--max-credits", "50",
-            "--out-file", str(out_video), "--json",
-        ]
-        r_vid = subprocess.run(cmd, capture_output=True, text=True, timeout=1200)
-        vid_out = (r_vid.stderr or "") + (r_vid.stdout or "")
-        if r_vid.returncode in (11, 23, 28) and '"charged": "no"' in vid_out:
-            print("[gflow] Retrying with start-frame only...")
-            cmd_fb = [
+        # Pass a 1920x1080 input frame to i2v while keeping high-res base_image for thumbnail/fallback
+        i2v_frame = base_image.with_suffix(".i2v.png")
+        Image.open(base_image).convert("RGB").resize((1920, 1080), Image.Resampling.LANCZOS).save(i2v_frame)
+        try:
+            cmd = [
                 gflow_bin, "video", "i2v",
-                "--initial-frame", str(base_image),
+                "--initial-frame", str(i2v_frame), "--end-frame", str(i2v_frame),
                 motion_prompt, "--aspect", "16:9", "--model", video_model,
                 "--duration", clip_dur, "--resolution", "720p", "--max-credits", "50",
                 "--out-file", str(out_video), "--json",
             ]
-            r_vid = subprocess.run(cmd_fb, capture_output=True, text=True, timeout=1200)
-            vid_out = (r_vid.stderr or "") + (r_vid.stdout or "")
+            r_vid = subprocess.run(cmd, capture_output=True, text=True, timeout=1200)
+            vid_out = (r_vid.stderr or "") + "\n" + (r_vid.stdout or "")
+            if r_vid.returncode in (11, 23, 28) and '"charged": "no"' in vid_out:
+                print("[gflow] Retrying with start-frame only...")
+                cmd_fb = [
+                    gflow_bin, "video", "i2v",
+                    "--initial-frame", str(i2v_frame),
+                    motion_prompt, "--aspect", "16:9", "--model", video_model,
+                    "--duration", clip_dur, "--resolution", "720p", "--max-credits", "50",
+                    "--out-file", str(out_video), "--json",
+                ]
+                r_vid = subprocess.run(cmd_fb, capture_output=True, text=True, timeout=1200)
+                vid_out = (r_vid.stderr or "") + "\n" + (r_vid.stdout or "")
+        finally:
+            i2v_frame.unlink(missing_ok=True)
 
         if r_vid.returncode != 0 or not out_video.exists():
-            print(f"[gflow] Video failed (exit {r_vid.returncode}): {vid_out[-300:]}")
+            err_cls, summary = _summarize_gflow_error(r_vid.stdout, r_vid.stderr)
+            print(f"[gflow] Video failed (exit {r_vid.returncode}, class={err_cls or 'unknown'}): {summary}")
+            # Exit 37 = InsufficientCreditsError (or free quota exhausted): never discard a good nano2 image!
+            if r_vid.returncode == 37 or "credit" in err_cls.lower() or "credit" in summary.lower():
+                print("[gflow] Flow credits exhausted; keeping nano2 Flow image and rendering seamless 2K motion clip.")
+                generate_clean_motion_clip(base_image, out_video, logo_path)
+                return True
             return False
 
-        # Free 1080p upscale if media UUID is returned
-        m_uuid = re.search(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", vid_out)
-        if m_uuid:
-            print(f"[gflow] Upscaling {m_uuid.group(0)} to 1080p (free)...")
-            subprocess.run([gflow_bin, "video", "upscale", m_uuid.group(0), "--scale", "1080p"], capture_output=True, timeout=600)
+        # Free 1080p video upscale using parsed JSON media_name + explicit --out dir so upscaled MP4 is actually kept!
+        vid_meta = _parse_gflow_json(r_vid.stdout or "") or {}
+        vid_list = vid_meta.get("videos") or []
+        vid_media = vid_list[0].get("media_name") if isinstance(vid_list, list) and vid_list and isinstance(vid_list[0], dict) else None
+        if not vid_media:
+            m_uuid = re.search(r'"media_name"\s*:\s*"([0-9a-f-]{36})"', vid_out)
+            vid_media = m_uuid.group(1) if m_uuid else None
+        if vid_media:
+            with tempfile.TemporaryDirectory() as vup_dir:
+                print(f"[gflow] Upscaling video {vid_media} to 1080p (free)...")
+                r_vup = subprocess.run(
+                    [gflow_bin, "video", "upscale", vid_media, "--scale", "1080p", "--out", vup_dir, "--json"],
+                    capture_output=True, text=True, timeout=600,
+                )
+                if r_vup.returncode == 0:
+                    mp4s = sorted(Path(vup_dir).rglob("*.mp4"))
+                    if mp4s:
+                        shutil.copyfile(mp4s[0], out_video)
+                        print(f"[gflow] Replaced 720p clip with 1080p Flow upscale ({mp4s[0].name}).")
 
         if watermark:
             watermark.clean_video(out_video)
@@ -403,7 +566,7 @@ def generate_via_gflow(
         subprocess.run(
             ["ffmpeg", "-y", "-i", str(out_video),
              "-vf", "scale=2560:1440:flags=lanczos:force_original_aspect_ratio=increase,crop=2560:1440,unsharp=5:5:0.35:5:5:0.0,fps=30,format=yuv420p",
-             "-c:v", "libx264", "-preset", "medium", "-crf", "22", "-maxrate", "3000k", "-bufsize", "6000k",
+             "-c:v", "libx264", "-preset", "medium", "-crf", "18", "-maxrate", "8000k", "-bufsize", "16000k",
              "-an", str(norm)],
             check=True,
         )
