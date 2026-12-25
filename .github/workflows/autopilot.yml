@@ -1,9 +1,9 @@
 name: FILM_STOCK Cloud Autopilot
 
 on:
-  # Off-peak daily window: 05:17 UTC (10:47 AM IST) — avoids :00 top-of-hour GitHub queue delays
+  # Off-peak daily window: 13:27 UTC (6:57 PM IST) — ~12h apart from Endless Tape & ~4h apart from System Update
   schedule:
-    - cron: "17 5 * * *"
+    - cron: "27 13 * * *"
   repository_dispatch:
     types: [generate_video]
   workflow_dispatch:
