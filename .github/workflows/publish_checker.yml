@@ -1,0 +1,45 @@
+name: FILM_STOCK Publish & Copyright Checker
+
+on:
+  # Runs every 6 hours to verify Private drafts (soak >= 24h) and schedule clean Main + Short pairs
+  schedule:
+    - cron: "15 */6 * * *"
+  workflow_dispatch:
+    inputs:
+      action:
+        description: "Action: check_only (audit & print Studio links) or schedule_verified (schedule soak-clean drafts)"
+        required: true
+        default: "schedule_verified"
+      min_age_hours:
+        description: "Minimum hours a Private draft must soak before scheduling (recommended 24)"
+        required: false
+        default: "24"
+      approve_ids:
+        description: "Optional comma-separated video IDs to approve immediately (skip soak timer)"
+        required: false
+        default: ""
+
+jobs:
+  verify-and-schedule:
+    runs-on: ubuntu-latest
+    if: ${{ secrets.YT_REFRESH_TOKEN != '' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install YouTube API dependencies
+        run: pip install --no-cache-dir google-api-python-client google-auth requests
+
+      - name: Audit Private queue & schedule verified Main + Short drafts
+        env:
+          YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
+          YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
+          YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
+        run: |
+          python scripts/publish_checker.py \
+            --action "${{ github.event.inputs.action || 'schedule_verified' }}" \
+            --min-age-hours "${{ github.event.inputs.min_age_hours || '24' }}" \
+            --approve-ids "${{ github.event.inputs.approve_ids || '' }}"

@@ -9,9 +9,13 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "Generation mode: gflow (Google Flow), stock (Pexels+Freesound), ai_motion, modal"
+        description: "Generation mode: ai_hd (2K Image + Python SleepTube VFX + Velvet Audio), gflow (Google Flow), stock, modal"
         required: true
-        default: "gflow"
+        default: "ai_hd"
+      privacy_mode:
+        description: "YouTube upload privacy: private (held safely for publish_checker soak & Studio review) or scheduled (+48h)"
+        required: false
+        default: "private"
       title:
         description: "YouTube Video Title (leave blank to let Groq AI Brain pick)"
         required: false
@@ -32,6 +36,10 @@ on:
         description: "Thumbnail text"
         required: false
         default: "3.2Hz DEEP SLEEP"
+      thumb_subtitle:
+        description: "Thumbnail subtitle"
+        required: false
+        default: ""
       image_prompt:
         description: "Image prompt"
         required: false
@@ -52,6 +60,22 @@ on:
         description: "Frequency string (e.g. 3.2 Hz)"
         required: false
         default: "3.2 Hz"
+      playlist_name:
+        description: "Target playlist name (auto-matched canonically)"
+        required: false
+        default: ""
+      audio_profile:
+        description: "Audio mood preset (auto, deep_sleep, cozy_warm, ethereal_focus, nature_dominant)"
+        required: false
+        default: "auto"
+      halo_style:
+        description: "Breathing circle halo style (single_pulse, double_halo, twin_arc, none)"
+        required: false
+        default: "single_pulse"
+      halo_color:
+        description: "Halo neon hex color (e.g. #FFB84D)"
+        required: false
+        default: "#FFB84D"
       video_model:
         description: "Google Flow video model (omni-1.2-flash or veo-lite)"
         required: false
@@ -87,7 +111,7 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y -qq ffmpeg fonts-dejavu-core xvfb
           pip install --no-cache-dir -r requirements.txt
-          if [ -n "$GFLOW_ENC_KEY" ]; then
+          if [ "${{ github.event.inputs.mode || 'ai_hd' }}" = "gflow" ] && [ -n "$GFLOW_ENC_KEY" ]; then
             wget -q https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb
             sudo apt-get install -y -qq ./google-chrome-stable_current_amd64.deb
             rm -f google-chrome-stable_current_amd64.deb
@@ -109,10 +133,21 @@ jobs:
               p = json.loads(r'''${{ toJSON(github.event.client_payload) }}''') or {}
           else:
               p = json.loads(r'''${{ toJSON(github.event.inputs) }}''') or {}
+          keys = [
+              "title", "description", "tags", "duration", "thumb_text", "thumb_subtitle",
+              "image_prompt", "video_prompt", "music_prompt", "nature_prompt", "frequencies",
+              "playlist_name", "audio_profile", "halo_style", "halo_color", "privacy_mode", "row_id",
+          ]
           with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as f:
-              for k in ["title", "description", "tags", "duration", "thumb_text", "image_prompt", "video_prompt", "music_prompt", "nature_prompt", "frequencies", "row_id"]:
-                  val = str(p.get(k, "")).replace("\n", " ")
-                  f.write(f"JOB_{k.upper()}={val}\n")
+              for k in keys:
+                  val = str(p.get(k, "")).replace("\\r\\n", "\n").strip()
+                  if not val:
+                      continue
+                  if "\n" in val:
+                      delim = f"EOF_{k.upper()}"
+                      f.write(f"JOB_{k.upper()}<<{delim}\n{val}\n{delim}\n")
+                  else:
+                      f.write(f"JOB_{k.upper()}={val}\n")
 
       - name: AI Brain (Groq + YouTube Analytics)
         if: ${{ (github.event_name == 'schedule' || inputs.title == '') && env.HAS_GROQ == 'true' }}
@@ -125,7 +160,7 @@ jobs:
         run: python scripts/brain_groq.py
 
       - name: Acquire sequential Google Flow lock
-        if: env.GFLOW_HUB_TOKEN != ''
+        if: ${{ (github.event.inputs.mode || 'ai_hd') == 'gflow' && env.GFLOW_HUB_TOKEN != '' }}
         env:
           GFLOW_HUB_TOKEN: ${{ secrets.GFLOW_HUB_TOKEN }}
           GFLOW_HUB_REPO: ${{ vars.GFLOW_HUB_REPO }}
@@ -133,9 +168,12 @@ jobs:
           GH_TOKEN="$GFLOW_HUB_TOKEN" gh api "repos/${GFLOW_HUB_REPO}/contents/gflow_lock.py" --jq '.content' | base64 -d > /tmp/gflow_lock.py
           python /tmp/gflow_lock.py acquire --bot filmstock --ttl-minutes 20 --wait-minutes 90
 
-      - name: Generate 1 image, thumbnail, 10s video, and 3-layer audio
+      - name: Generate 1 image, thumbnail, 12s 2K VFX video, and Velvet Sleep audio
         env:
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          GROQ_API_KEYS: ${{ secrets.GROQ_API_KEYS }}
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          HF_TOKENS: ${{ secrets.HF_TOKENS }}
           CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
           CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
           PEXELS_API_KEY: ${{ secrets.PEXELS_API_KEY }}
@@ -143,8 +181,7 @@ jobs:
           MODAL_WEBHOOK_URL: ${{ secrets.MODAL_WEBHOOK_URL }}
         run: |
           xvfb-run -a python scripts/generate_media.py \
-            --mode "${{ github.event.inputs.mode || 'gflow' }}" \
-            --strict-gflow \
+            --mode "${{ github.event.inputs.mode || 'ai_hd' }}" \
             --title "$JOB_TITLE" \
             --image-prompt "$JOB_IMAGE_PROMPT" \
             --video-prompt "$JOB_VIDEO_PROMPT" \
@@ -155,12 +192,12 @@ jobs:
             --frequencies "$JOB_FREQUENCIES" \
             --audio-profile "${JOB_AUDIO_PROFILE:-auto}" \
             --halo-style "${JOB_HALO_STYLE:-single_pulse}" \
-            --halo-color "${JOB_HALO_COLOR:-#D96BFF}" \
+            --halo-color "${JOB_HALO_COLOR:-#5CE1E6}" \
             --video-model "${{ github.event.inputs.video_model || 'omni-1.2-flash' }}" \
             --out-dir build
 
       - name: Release Google Flow lock with cooldown
-        if: always() && env.GFLOW_HUB_TOKEN != ''
+        if: always() && (github.event.inputs.mode || 'ai_hd') == 'gflow' && env.GFLOW_HUB_TOKEN != ''
         env:
           GFLOW_HUB_TOKEN: ${{ secrets.GFLOW_HUB_TOKEN }}
           GFLOW_HUB_REPO: ${{ vars.GFLOW_HUB_REPO }}
@@ -169,14 +206,27 @@ jobs:
             python /tmp/gflow_lock.py release --bot filmstock --cooldown-minutes 5
           fi
 
-      - name: Assemble full-length video via ffmpeg
+      - name: Assemble full-length video and 9:16 Short via ffmpeg
         run: |
           python scripts/assemble_video.py \
             --build-dir build \
             --duration "${JOB_DURATION:-8h}" \
+            --title "$JOB_TITLE" \
+            --frequencies "${JOB_FREQUENCIES:-3.2 Hz}" \
+            --logo assets/logo_black.png \
             --halo-style "${JOB_HALO_STYLE:-single_pulse}" \
-            --halo-color "${JOB_HALO_COLOR:-#D96BFF}" \
+            --halo-color "${JOB_HALO_COLOR:-#5CE1E6}" \
             --out build/final.mp4
+          python scripts/generate_shorts.py \
+            --build-dir build \
+            --title "$JOB_TITLE" \
+            --frequencies "${JOB_FREQUENCIES:-3.2 Hz}" \
+            --context "$JOB_IMAGE_PROMPT $JOB_VIDEO_PROMPT $JOB_NATURE_PROMPT" \
+            --logo assets/logo_black.png \
+            --halo-style "${JOB_HALO_STYLE:-single_pulse}" \
+            --halo-color "${JOB_HALO_COLOR:-#FFB84D}" \
+            --duration 30 \
+            --out build/short.mp4
 
       - name: Upload build artifacts for preview
         if: ${{ env.YT_READY != 'true' || inputs.duration == '1m' }}
@@ -185,13 +235,15 @@ jobs:
           name: film-stock-video
           path: |
             build/final.mp4
+            build/short.mp4
             build/thumbnail.jpg
             build/base.png
+            build/base_short.png
             build/clip_10s.mp4
             build/audio_60s.wav
           retention-days: 7
 
-      - name: Upload & schedule on YouTube
+      - name: Upload Private drafts (Main 8h + Linked 9:16 Short) on YouTube
         if: ${{ env.YT_READY == 'true' && inputs.duration != '1m' }}
         env:
           YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
@@ -207,4 +259,20 @@ jobs:
             --tags "$JOB_TAGS" \
             --playlist "${JOB_PLAYLIST_NAME:-Deep Sleep & Delta Waves}" \
             --schedule-hours 48 \
+            --privacy-mode "${JOB_PRIVACY_MODE:-private}" \
+            --out-id-file build/main_video_id.txt \
             --row-id "$JOB_ROW_ID"
+          MAIN_VID=""
+          if [ -f build/main_video_id.txt ]; then
+            MAIN_VID="$(cat build/main_video_id.txt)"
+          fi
+          if [ -f build/short.mp4 ]; then
+            python scripts/youtube_upload.py \
+              --video build/short.mp4 \
+              --title "$JOB_TITLE" \
+              --tags "$JOB_TAGS" \
+              --is-short \
+              --related-video-id "$MAIN_VID" \
+              --schedule-hours 48 \
+              --privacy-mode "${JOB_PRIVACY_MODE:-private}"
+          fi
