@@ -22,7 +22,8 @@ on:
 jobs:
   verify-and-schedule:
     runs-on: ubuntu-latest
-    if: ${{ secrets.YT_REFRESH_TOKEN != '' }}
+    env:
+      YT_READY: ${{ secrets.YT_REFRESH_TOKEN != '' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -31,9 +32,11 @@ jobs:
           python-version: "3.11"
 
       - name: Install YouTube API dependencies
+        if: ${{ env.YT_READY == 'true' }}
         run: pip install --no-cache-dir google-api-python-client google-auth requests
 
       - name: Audit Private queue & schedule verified Main + Short drafts
+        if: ${{ env.YT_READY == 'true' }}
         env:
           YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
           YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
