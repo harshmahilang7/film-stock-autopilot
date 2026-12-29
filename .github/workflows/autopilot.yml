@@ -1,9 +1,9 @@
 name: FILM_STOCK Cloud Autopilot
 
 on:
-  # Safe daily window: 05:00 UTC (10:30 AM IST) — 6+ hours away from systemupdate-bot's cron slots
+  # Off-peak daily window: 13:27 UTC (6:57 PM IST) — ~12h apart from Endless Tape & ~4h apart from System Update
   schedule:
-    - cron: "0 5 * * *"
+    - cron: "27 13 * * *"
   repository_dispatch:
     types: [generate_video]
   workflow_dispatch:
@@ -80,6 +80,10 @@ on:
         description: "Google Flow video model (omni-1.2-flash or veo-lite)"
         required: false
         default: "omni-1.2-flash"
+      strict_gflow:
+        description: "Fail instead of falling back when Google Flow is unavailable"
+        required: false
+        default: "false"
       row_id:
         description: "Google Sheet row ID (optional)"
         required: false
@@ -122,6 +126,8 @@ jobs:
             openssl enc -d -aes-256-cbc -pbkdf2 -in /tmp/gflow_linux.tgz.enc -out /tmp/gflow_linux.tgz -pass env:GFLOW_ENC_KEY
             tar -xzf /tmp/gflow_linux.tgz -C ~/.local/share/gflow-cli
             rm -f /tmp/gflow_linux.tgz.enc /tmp/gflow_linux.tgz
+            python scripts/hydrate_gflow_linux.py
+            gflow auth status || true
           fi
 
       - name: Resolve job parameters
@@ -176,12 +182,16 @@ jobs:
           HF_TOKENS: ${{ secrets.HF_TOKENS }}
           CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
           CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+          NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
           PEXELS_API_KEY: ${{ secrets.PEXELS_API_KEY }}
           FREESOUND_API_KEY: ${{ secrets.FREESOUND_API_KEY }}
           MODAL_WEBHOOK_URL: ${{ secrets.MODAL_WEBHOOK_URL }}
         run: |
+          STRICT_FLAG=""
+          if [ "${{ github.event.inputs.strict_gflow }}" = "true" ]; then STRICT_FLAG="--strict-gflow"; fi
           xvfb-run -a python scripts/generate_media.py \
             --mode "${{ github.event.inputs.mode || 'ai_hd' }}" \
+            $STRICT_FLAG \
             --title "$JOB_TITLE" \
             --image-prompt "$JOB_IMAGE_PROMPT" \
             --video-prompt "$JOB_VIDEO_PROMPT" \
@@ -203,7 +213,9 @@ jobs:
           GFLOW_HUB_REPO: ${{ vars.GFLOW_HUB_REPO }}
         run: |
           if [ -f /tmp/gflow_lock.py ]; then
-            python /tmp/gflow_lock.py release --bot filmstock --cooldown-minutes 5
+            COOLDOWN=5
+            if [ -f /tmp/gflow_waf_hit ]; then COOLDOWN=45; fi
+            python /tmp/gflow_lock.py release --bot filmstock --cooldown-minutes "$COOLDOWN"
           fi
 
       - name: Assemble full-length video and 9:16 Short via ffmpeg
