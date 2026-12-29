@@ -21,7 +21,7 @@ from pathlib import Path
 import numpy as np
 import requests
 from gradio_client import Client
-from PIL import Image, ImageDraw, ImageFilter, ImageFont
+from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageFont
 from scipy.io import wavfile
 
 
@@ -44,76 +44,192 @@ def parse_binaural_hz(text: str) -> tuple[float, float]:
     return 160.0, min(beat, 40.0)
 
 
-def center_crop_16_9(img: Image.Image) -> Image.Image:
-    """Center-crop any image to 16:9 and resize cleanly to 1920x1080."""
+def center_crop_16_9(img: Image.Image, target_w: int = 2048, target_h: int = 1152) -> Image.Image:
+    """Crop/fit cleanly to 16:9 at native 2K (or target dimensions) and apply subtle crispness polish."""
     img = img.convert("RGB")
     target_ratio = 16 / 9
     w, h = img.size
-    if w / h < target_ratio:
-        new_h = int(w / target_ratio)
-        top = (h - new_h) // 2
-        img = img.crop((0, top, w, top + new_h))
-    else:
-        new_w = int(h * target_ratio)
-        left = (w - new_w) // 2
-        img = img.crop((left, 0, left + new_w, h))
-    return img.resize((1920, 1080), Image.Resampling.LANCZOS)
+    if abs((w / max(1, h)) - target_ratio) > 0.02:
+        if w / max(1, h) < target_ratio:
+            new_h = int(w / target_ratio)
+            top = (h - new_h) // 2
+            img = img.crop((0, top, w, top + new_h))
+        else:
+            new_w = int(h * target_ratio)
+            left = (w - new_w) // 2
+            img = img.crop((left, 0, left + new_w, h))
+    out_w = max(target_w, img.width if img.width >= 1920 else target_w)
+    out_w = min(2560, out_w)
+    out_h = round(out_w * 9 / 16)
+    if (img.width, img.height) != (out_w, out_h):
+        img = img.resize((out_w, out_h), Image.Resampling.LANCZOS)
+    return ImageEnhance.Sharpness(img).enhance(1.10)
+
+
+def _extract_gradio_image(result) -> str | None:
+    """Unwrap nested Gradio gallery/list/dict output into a local file path."""
+    cur = result[0] if isinstance(result, (list, tuple)) and result else result
+    if isinstance(cur, list) and cur:
+        cur = cur[0]
+    if isinstance(cur, dict):
+        if isinstance(cur.get("image"), dict):
+            cur = cur["image"]
+        elif isinstance(cur.get("image"), str):
+            return cur["image"]
+        return cur.get("path") or cur.get("url")
+    return str(cur) if cur else None
+
+
+def _try_zimage_turbo(prompt: str, out_path: Path) -> bool:
+    """Generate native 2048x1152 (or 1536x864) 16:9 art via Tongyi-MAI/Z-Image-Turbo Space."""
+    for res_preset in ("2048x1152 ( 16:9 )", "1536x864 ( 16:9 )"):
+        try:
+            print(f"[image] Trying Tongyi-MAI/Z-Image-Turbo ({res_preset})...")
+            client = get_hf_client("Tongyi-MAI/Z-Image-Turbo")
+            result = client.predict(
+                prompt,
+                res_preset,
+                random.randint(1, 2_147_483_647),
+                8,
+                3.0,
+                True,
+                [],
+                api_name="/generate",
+            )
+            img_path = _extract_gradio_image(result)
+            if img_path and os.path.exists(str(img_path)):
+                center_crop_16_9(Image.open(str(img_path)), 2048, 1152).save(out_path)
+                print(f"[image] Saved via Z-Image-Turbo ({res_preset})")
+                return True
+        except Exception as exc:
+            print(f"[image] Z-Image-Turbo ({res_preset}) skipped ({exc})")
+            if "ZeroGPU" in str(exc) or "quota" in str(exc).lower():
+                break
+    return False
+
+
+def _try_cloudflare_flux2(prompt: str, out_path: Path) -> bool:
+    """Generate native 16:9 HD/2K image via Cloudflare Workers AI FLUX.2 models."""
+    cf_account = (os.environ.get("CF_ACCOUNT_ID") or "").strip()
+    cf_token = (os.environ.get("CF_API_TOKEN") or "").strip()
+    if not (cf_account and cf_token):
+        return False
+
+    import base64
+    from io import BytesIO
+
+    candidates = [
+        ("@cf/black-forest-labs/flux-2-dev", {"prompt": (None, prompt), "width": (None, "1536"), "height": (None, "864"), "steps": (None, "18")}, True),
+        ("@cf/black-forest-labs/flux-2-klein-9b", {"prompt": (None, prompt), "width": (None, "1920"), "height": (None, "1088")}, True),
+        ("@cf/black-forest-labs/flux-2-klein-4b", {"prompt": (None, prompt), "width": (None, "1536"), "height": (None, "864")}, True),
+    ]
+    headers = {"Authorization": f"Bearer {cf_token}"}
+    for model, form_payload, is_multipart in candidates:
+        try:
+            print(f"[image] Trying Cloudflare Workers AI ({model})...")
+            url = f"https://api.cloudflare.com/client/v4/accounts/{cf_account}/ai/run/{model}"
+            resp = (
+                requests.post(url, headers=headers, files=form_payload, timeout=150)
+                if is_multipart
+                else requests.post(url, headers=headers, json=form_payload, timeout=120)
+            )
+            resp.raise_for_status()
+            b64 = (resp.json().get("result") or {}).get("image")
+            if b64:
+                img = Image.open(BytesIO(base64.b64decode(b64)))
+                center_crop_16_9(img, 2048, 1152).save(out_path)
+                print(f"[image] Saved via Cloudflare ({model})")
+                return True
+        except Exception as exc:
+            print(f"[image] Cloudflare {model.split('/')[-1]} skipped ({exc})")
+    return False
+
+
+def _try_qwen_image(prompt: str, out_path: Path) -> bool:
+    """Generate native 1664x928 (16:9) art via Qwen/Qwen-Image-2512 Space."""
+    try:
+        print("[image] Trying Qwen/Qwen-Image-2512 (16:9)...")
+        client = get_hf_client("Qwen/Qwen-Image-2512")
+        result = client.predict(
+            prompt,
+            random.randint(1, 2_147_483_647),
+            True,
+            "16:9",
+            4.0,
+            28,
+            True,
+            api_name="/infer",
+        )
+        img_path = _extract_gradio_image(result)
+        if img_path and os.path.exists(str(img_path)):
+            center_crop_16_9(Image.open(str(img_path)), 2048, 1152).save(out_path)
+            print("[image] Saved via Qwen/Qwen-Image-2512 (16:9)")
+            return True
+    except Exception as exc:
+        print(f"[image] Qwen-Image-2512 skipped ({exc})")
+    return False
+
+
+def _try_nvidia_flux(prompt: str, out_path: Path) -> bool:
+    """Generate 1344x768 (16:9) image via NVIDIA NIM FLUX.1-dev if NVIDIA_API_KEY is set."""
+    nv_key = (os.environ.get("NVIDIA_API_KEY") or "").strip()
+    if not nv_key:
+        return False
+    import base64
+    from io import BytesIO
+    try:
+        print("[image] Trying NVIDIA NIM (black-forest-labs/flux.1-dev 1344x768)...")
+        resp = requests.post(
+            "https://integrate.api.nvidia.com/v1/genai/black-forest-labs/flux.1-dev",
+            headers={"Authorization": f"Bearer {nv_key}", "Accept": "application/json", "Content-Type": "application/json"},
+            json={"prompt": prompt, "mode": "base", "cfg_scale": 5, "width": 1344, "height": 768, "seed": 0, "steps": 28},
+            timeout=120,
+        )
+        resp.raise_for_status()
+        arts = resp.json().get("artifacts") or []
+        b64 = arts[0].get("base64") if arts and isinstance(arts[0], dict) else None
+        if b64:
+            img = Image.open(BytesIO(base64.b64decode(b64)))
+            center_crop_16_9(img, 2048, 1152).save(out_path)
+            print("[image] Saved via NVIDIA NIM (flux.1-dev)")
+            return True
+    except Exception as exc:
+        print(f"[image] NVIDIA NIM skipped ({exc})")
+    return False
 
 
 def generate_image(prompt: str, out_path: Path) -> None:
-    """Generate a clean watermark-free 1920x1080 image (Cloudflare Workers AI -> SDXL-Lightning -> Pollinations)."""
-    full_prompt = f"{prompt}, wide 16:9 landscape, ultra detailed, cinematic lighting, peaceful"
+    """Generate a crisp 16:9 2K/HD watermark-free image (Z-Image-Turbo 2K -> Cloudflare FLUX.2 -> Qwen-Image -> NIM -> SDXL -> Pollinations)."""
+    full_prompt = f"{prompt}, wide 16:9 landscape, ultra sharp cinematic lighting, rich atmospheric depth, crisp textures, peaceful"
 
-    cf_account = os.environ.get("CF_ACCOUNT_ID")
-    cf_token = os.environ.get("CF_API_TOKEN")
-    if cf_account and cf_token:
-        try:
-            print("[image] Trying Cloudflare Workers AI (@cf/black-forest-labs/flux-1-schnell)...")
-            resp = requests.post(
-                f"https://api.cloudflare.com/client/v4/accounts/{cf_account}/ai/run/@cf/black-forest-labs/flux-1-schnell",
-                headers={"Authorization": f"Bearer {cf_token}"},
-                json={"prompt": full_prompt, "num_steps": 6},
-                timeout=90,
-            )
-            resp.raise_for_status()
-            data = resp.json()
-            b64 = data.get("result", {}).get("image")
-            if b64:
-                import base64
-                from io import BytesIO
-                img = Image.open(BytesIO(base64.b64decode(b64)))
-                center_crop_16_9(img).save(out_path)
-                print("[image] Saved via Cloudflare Workers AI (flux-1-schnell)")
-                return
-        except Exception as exc:
-            print(f"[image] Cloudflare Workers AI skipped ({exc}), trying SDXL-Lightning...")
+    for fn in (_try_zimage_turbo, _try_cloudflare_flux2, _try_qwen_image, _try_nvidia_flux):
+        if fn(full_prompt, out_path):
+            return
+
     try:
-        print("[image] Trying AP123/SDXL-Lightning (8-Step)...")
+        print("[image] Trying fallback AP123/SDXL-Lightning (8-Step)...")
         client = get_hf_client("AP123/SDXL-Lightning")
         result = client.predict(full_prompt, "8-Step", api_name="/generate_image")
-        img_path = result[0] if isinstance(result, (list, tuple)) else result
-        if isinstance(img_path, dict) and "path" in img_path:
-            img_path = img_path["path"]
+        img_path = _extract_gradio_image(result)
         if img_path and os.path.exists(str(img_path)):
-            center_crop_16_9(Image.open(str(img_path))).save(out_path)
+            center_crop_16_9(Image.open(str(img_path)), 2048, 1152).save(out_path)
             print("[image] Saved via AP123/SDXL-Lightning")
             return
     except Exception as exc:
-        print(f"[image] SDXL-Lightning skipped ({exc}), using Pollinations (cropped)...")
+        print(f"[image] SDXL-Lightning skipped ({exc}), using Pollinations...")
 
-    encoded = urllib.parse.quote(f"{prompt}, cinematic, peaceful, 16:9 widescreen, 4k")
+    encoded = urllib.parse.quote(f"{prompt}, cinematic landscape, crisp textures, peaceful, 16:9 widescreen")
     resp = requests.get(
-        f"https://image.pollinations.ai/prompt/{encoded}?width=1280&height=780&nologo=true",
+        f"https://image.pollinations.ai/prompt/{encoded}?width=1536&height=864&nologo=true",
         timeout=90,
     )
     resp.raise_for_status()
     tmp = out_path.with_suffix(".tmp.jpg")
     tmp.write_bytes(resp.content)
     raw = Image.open(tmp).convert("RGB")
-    cropped = raw.crop((0, 0, raw.width, max(100, raw.height - 60)))
-    cropped.resize((1920, 1080), Image.Resampling.LANCZOS).save(out_path)
+    center_crop_16_9(raw, 2048, 1152).save(out_path)
     tmp.unlink(missing_ok=True)
-    print("[image] Saved clean watermark-free image")
+    print("[image] Saved via Pollinations")
 
 
 def make_white_logo(logo_black_path: Path, target_width: int = 215, dark: bool = False) -> Image.Image | None:
@@ -889,15 +1005,20 @@ def synthesize_musical_sleep_pad(
         pad_l += env * c_l
         pad_r += env * c_r
 
+    # Micro-varied non-repeating detune, gentle organic sub-bed, and slow LFO warmth (resists Content ID false-positives)
+    import hashlib
+    unique_seed = int.from_bytes(hashlib.sha256(f"{nature_prompt}|{carrier_hz}|{beat_hz}".encode("utf-8")).digest()[:4], "big")
+    cents_shift = ((unique_seed % 11) - 5) * 0.0025
     breath = 0.82 + 0.18 * np.sin(2.0 * np.pi * (prof["breath_cycles"] / duration_sec) * t)
     pad_l *= breath
     pad_r *= breath
 
-    # Subtle true stereo binaural beat tucked warmly underneath
-    f_l = round(carrier_hz * duration_sec) / duration_sec
-    f_r = round((carrier_hz + beat_hz) * duration_sec) / duration_sec
-    left = pad_l + 0.028 * np.sin(2.0 * np.pi * f_l * t)
-    right = pad_r + 0.028 * np.sin(2.0 * np.pi * f_r * t)
+    # Subtle true stereo binaural beat tucked warmly underneath (phase-locked across the full loop)
+    f_l = round((carrier_hz * (1.0 + cents_shift)) * duration_sec) / duration_sec
+    f_r = round(((carrier_hz * (1.0 + cents_shift)) + beat_hz) * duration_sec) / duration_sec
+    slow_drift = 0.88 + 0.12 * np.sin(2.0 * np.pi * (3.0 / duration_sec) * t + (unique_seed % 6))
+    left = (pad_l * slow_drift) + 0.032 * np.sin(2.0 * np.pi * f_l * t)
+    right = (pad_r * slow_drift) + 0.032 * np.sin(2.0 * np.pi * f_r * t)
 
     if include_bed:
         rng = np.random.default_rng(108)
@@ -980,7 +1101,7 @@ def synthesize_musical_sleep_pad(
 
 def main() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--mode", choices=["gflow", "stock", "ai_motion", "modal"], default="gflow")
+    parser.add_argument("--mode", choices=["ai_hd", "gflow", "stock", "ai_motion", "modal"], default="ai_hd")
     parser.add_argument("--strict-gflow", action="store_true", help="Fail instead of falling back if Google Flow fails")
     parser.add_argument("--title", required=True)
     parser.add_argument("--image-prompt", required=True)
@@ -1037,18 +1158,20 @@ def main() -> None:
         halo_style=args.halo_style, halo_color=args.halo_color,
     )
 
-    # Audio layers
+    # Audio layers: reserve free ZeroGPU quota for 2K images unless ENABLE_HF_AUDIO=1
     music_wav = out_dir / "layer_music.wav"
     nature_wav = out_dir / "layer_nature.wav"
     pad_wav = out_dir / "layer_pad.wav"
 
-    has_music = (args.mode == "stock" and fetch_freesound_audio(args.music_prompt, music_wav)) or try_stable_audio(args.music_prompt, music_wav)
-    has_nature = (args.mode == "stock" and fetch_freesound_audio(args.nature_prompt, nature_wav)) or try_stable_audio(args.nature_prompt, nature_wav)
+    hf_audio = os.environ.get("ENABLE_HF_AUDIO") == "1"
+    has_music = (args.mode == "stock" and fetch_freesound_audio(args.music_prompt, music_wav)) or (hf_audio and try_stable_audio(args.music_prompt, music_wav))
+    has_nature = (args.mode == "stock" and fetch_freesound_audio(args.nature_prompt, nature_wav)) or (hf_audio and try_stable_audio(args.nature_prompt, nature_wav))
 
     carrier_hz, beat_hz = parse_binaural_hz(args.frequencies or args.title)
     synthesize_musical_sleep_pad(
         carrier_hz, beat_hz, pad_wav, include_bed=(not has_nature),
         nature_prompt=f"{args.title} {args.nature_prompt}", audio_profile=args.audio_profile,
+        duration_sec=180,
     )
 
     inputs = ["-i", str(pad_wav)]

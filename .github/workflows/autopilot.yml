@@ -9,9 +9,9 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "Generation mode: gflow (Google Flow), stock (Pexels+Freesound), ai_motion, modal"
+        description: "Generation mode: ai_hd (2K API-first), stock (Pexels+Freesound), ai_motion, gflow (Google Flow), modal"
         required: true
-        default: "gflow"
+        default: "ai_hd"
       title:
         description: "YouTube Video Title (leave blank to let Groq AI Brain pick)"
         required: false
@@ -82,16 +82,17 @@ jobs:
         with:
           python-version: "3.11"
 
-      - name: Install ffmpeg, Chrome, and Python dependencies
+      - name: Install ffmpeg and Python dependencies
         env:
           GH_TOKEN: ${{ secrets.GFLOW_HUB_TOKEN || github.token }}
           GFLOW_ENC_KEY: ${{ secrets.GFLOW_ENC_KEY }}
           GFLOW_HUB_REPO: ${{ vars.GFLOW_HUB_REPO }}
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq ffmpeg fonts-dejavu-core xvfb
+          sudo apt-get install -y -qq ffmpeg fonts-dejavu-core
           pip install --no-cache-dir -r requirements.txt
-          if [ -n "$GFLOW_ENC_KEY" ]; then
+          if [ "${{ github.event.inputs.mode || 'ai_hd' }}" = "gflow" ] && [ -n "$GFLOW_ENC_KEY" ]; then
+            sudo apt-get install -y -qq xvfb
             wget -q https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb
             sudo apt-get install -y -qq ./google-chrome-stable_current_amd64.deb
             rm -f google-chrome-stable_current_amd64.deb
@@ -131,7 +132,7 @@ jobs:
         run: python scripts/brain_groq.py
 
       - name: Acquire sequential Google Flow lock
-        if: env.GFLOW_HUB_TOKEN != ''
+        if: env.GFLOW_HUB_TOKEN != '' && (github.event.inputs.mode || 'ai_hd') == 'gflow'
         env:
           GFLOW_HUB_TOKEN: ${{ secrets.GFLOW_HUB_TOKEN }}
           GFLOW_HUB_REPO: ${{ vars.GFLOW_HUB_REPO }}
@@ -144,14 +145,20 @@ jobs:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
           CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
           CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+          NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
           PEXELS_API_KEY: ${{ secrets.PEXELS_API_KEY }}
           FREESOUND_API_KEY: ${{ secrets.FREESOUND_API_KEY }}
           MODAL_WEBHOOK_URL: ${{ secrets.MODAL_WEBHOOK_URL }}
         run: |
           STRICT_FLAG=""
           if [ "${{ github.event.inputs.strict_gflow }}" = "true" ]; then STRICT_FLAG="--strict-gflow"; fi
-          xvfb-run -a env GFLOW_CLI_BROWSER_VISIBILITY=headed GFLOW_CLI_JITTER_RANGE=10-30 python scripts/generate_media.py \
-            --mode "${{ github.event.inputs.mode || 'gflow' }}" \
+          RUN_MODE="${{ github.event.inputs.mode || 'ai_hd' }}"
+          CMD_PREFIX=""
+          if [ "$RUN_MODE" = "gflow" ]; then
+            CMD_PREFIX="xvfb-run -a env GFLOW_CLI_BROWSER_VISIBILITY=headed GFLOW_CLI_JITTER_RANGE=10-30"
+          fi
+          $CMD_PREFIX python scripts/generate_media.py \
+            --mode "$RUN_MODE" \
             $STRICT_FLAG \
             --title "$JOB_TITLE" \
             --image-prompt "$JOB_IMAGE_PROMPT" \
@@ -168,7 +175,7 @@ jobs:
             --out-dir build
 
       - name: Release Google Flow lock with cooldown
-        if: always() && env.GFLOW_HUB_TOKEN != ''
+        if: always() && env.GFLOW_HUB_TOKEN != '' && (github.event.inputs.mode || 'ai_hd') == 'gflow'
         env:
           GFLOW_HUB_TOKEN: ${{ secrets.GFLOW_HUB_TOKEN }}
           GFLOW_HUB_REPO: ${{ vars.GFLOW_HUB_REPO }}
