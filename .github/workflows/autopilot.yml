@@ -255,35 +255,6 @@ jobs:
             build/audio_60s.wav
           retention-days: 7
 
-      - name: Restore optional YouTube Studio session (for Shorts Related Video & AI Disclosure UI)
-        if: ${{ env.YT_READY == 'true' }}
-        env:
-          GH_TOKEN: ${{ secrets.GFLOW_HUB_TOKEN || github.token }}
-          YT_STUDIO_ENC_KEY: ${{ secrets.YT_STUDIO_ENC_KEY || secrets.GFLOW_ENC_KEY }}
-          GFLOW_HUB_REPO: ${{ vars.GFLOW_HUB_REPO || 'harshmahilang7/gflow-hub' }}
-        run: |
-          if [ -z "$YT_STUDIO_ENC_KEY" ]; then
-            echo "[studio] No YT_STUDIO_ENC_KEY / GFLOW_ENC_KEY set; skipping Studio UI step."
-            exit 0
-          fi
-          ASSET=""
-          for CAND in yt_studio_filmstock.json.enc yt_studio_state.json.enc; do
-            if gh release download yt-studio-session --repo "$GFLOW_HUB_REPO" -p "$CAND" -D /tmp 2>/dev/null; then
-              ASSET="/tmp/$CAND"
-              break
-            fi
-          done
-          if [ -n "$ASSET" ]; then
-            openssl enc -aes-256-cbc -d -pbkdf2 -in "$ASSET" -out /tmp/yt_studio_state.json -pass env:YT_STUDIO_ENC_KEY
-            chmod 600 /tmp/yt_studio_state.json
-            pip install -q playwright
-            python -m playwright install chromium --with-deps >/dev/null 2>&1 || true
-            echo "YT_STUDIO_STATE_PATH=/tmp/yt_studio_state.json" >> "$GITHUB_ENV"
-            echo "[studio] Restored YouTube Studio Playwright session from $(basename "$ASSET")."
-          else
-            echo "[studio] Optional yt-studio-session not uploaded yet in $GFLOW_HUB_REPO (API uploads + AI flag + description link still active)."
-          fi
-
       - name: Upload Private drafts (Main 8h + Linked 9:16 Short) on YouTube
         if: ${{ env.YT_READY == 'true' && inputs.duration != '1m' }}
         env:
@@ -307,7 +278,6 @@ jobs:
           if [ -f build/main_video_id.txt ]; then
             MAIN_VID="$(cat build/main_video_id.txt)"
           fi
-          SHORT_VID=""
           if [ -f build/short.mp4 ]; then
             python scripts/youtube_upload.py \
               --video build/short.mp4 \
@@ -316,17 +286,5 @@ jobs:
               --is-short \
               --related-video-id "$MAIN_VID" \
               --schedule-hours 48 \
-              --privacy-mode "${JOB_PRIVACY_MODE:-private}" \
-              --out-id-file build/short_video_id.txt
-            if [ -f build/short_video_id.txt ]; then
-              SHORT_VID="$(cat build/short_video_id.txt)"
-            fi
-          fi
-          if [ -n "$YT_STUDIO_STATE_PATH" ] && [ -f "$YT_STUDIO_STATE_PATH" ] && [ -n "$MAIN_VID" ]; then
-            python scripts/youtube_studio_linker.py link-and-verify \
-              --storage-state "$YT_STUDIO_STATE_PATH" \
-              --main-id "$MAIN_VID" \
-              --short-id "$SHORT_VID" \
-              --main-title "$JOB_TITLE" \
-              --playlists "${JOB_PLAYLIST_NAME:-Deep Sleep & Delta Waves}" || true
+              --privacy-mode "${JOB_PRIVACY_MODE:-private}"
           fi

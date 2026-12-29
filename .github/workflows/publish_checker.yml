@@ -35,35 +35,6 @@ jobs:
         if: ${{ env.YT_READY == 'true' }}
         run: pip install --no-cache-dir google-api-python-client google-auth requests
 
-      - name: Restore optional YouTube Studio session (for Shorts Related Video & AI Disclosure UI)
-        if: ${{ env.YT_READY == 'true' }}
-        env:
-          GH_TOKEN: ${{ secrets.GFLOW_HUB_TOKEN || github.token }}
-          YT_STUDIO_ENC_KEY: ${{ secrets.YT_STUDIO_ENC_KEY || secrets.GFLOW_ENC_KEY }}
-          GFLOW_HUB_REPO: ${{ vars.GFLOW_HUB_REPO || 'harshmahilang7/gflow-hub' }}
-        run: |
-          if [ -z "$YT_STUDIO_ENC_KEY" ]; then
-            echo "[studio] No YT_STUDIO_ENC_KEY / GFLOW_ENC_KEY set; API-only checks run."
-            exit 0
-          fi
-          ASSET=""
-          for CAND in yt_studio_filmstock.json.enc yt_studio_state.json.enc; do
-            if gh release download yt-studio-session --repo "$GFLOW_HUB_REPO" -p "$CAND" -D /tmp 2>/dev/null; then
-              ASSET="/tmp/$CAND"
-              break
-            fi
-          done
-          if [ -n "$ASSET" ]; then
-            openssl enc -aes-256-cbc -d -pbkdf2 -in "$ASSET" -out /tmp/yt_studio_state.json -pass env:YT_STUDIO_ENC_KEY
-            chmod 600 /tmp/yt_studio_state.json
-            pip install -q playwright
-            python -m playwright install chromium --with-deps >/dev/null 2>&1 || true
-            echo "YT_STUDIO_STATE_PATH=/tmp/yt_studio_state.json" >> "$GITHUB_ENV"
-            echo "[studio] Restored YouTube Studio Playwright session from $(basename "$ASSET")."
-          else
-            echo "[studio] Optional yt-studio-session not uploaded yet in $GFLOW_HUB_REPO."
-          fi
-
       - name: Audit Private queue & schedule verified Main + Short drafts
         if: ${{ env.YT_READY == 'true' }}
         env:
@@ -74,5 +45,4 @@ jobs:
           python scripts/publish_checker.py \
             --action "${{ github.event.inputs.action || 'schedule_verified' }}" \
             --min-age-hours "${{ github.event.inputs.min_age_hours || '24' }}" \
-            --approve-ids "${{ github.event.inputs.approve_ids || '' }}" \
-            --storage-state "${YT_STUDIO_STATE_PATH:-/tmp/yt_studio_state.json}"
+            --approve-ids "${{ github.event.inputs.approve_ids || '' }}"
