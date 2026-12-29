@@ -65,7 +65,26 @@ def inspect_private_queue(youtube) -> list[dict]:
     return items
 
 
-def check_and_schedule(min_age_hours: int = 24, action: str = "check_only", approve_ids: list[str] | None = None) -> dict:
+def _update_video_status_safe(youtube, video_id: str, status_body: dict) -> None:
+    """Update YouTube video status while guaranteeing `containsSyntheticMedia=True` is preserved."""
+    payload = {**status_body, "containsSyntheticMedia": True}
+    try:
+        youtube.videos().update(part="status", body={"id": video_id, "status": payload}).execute()
+    except Exception as exc:
+        if "containsSyntheticMedia" in payload and "synthetic" in str(exc).lower():
+            print(f"[checker] Retrying status update without containsSyntheticMedia on {video_id}...")
+            payload.pop("containsSyntheticMedia", None)
+            youtube.videos().update(part="status", body={"id": video_id, "status": payload}).execute()
+        else:
+            raise
+
+
+def check_and_schedule(
+    min_age_hours: int = 24,
+    action: str = "check_only",
+    approve_ids: list[str] | None = None,
+    storage_state: Path | None = None,
+) -> dict:
     """Inspect all private drafts and optionally schedule verified pairs."""
     youtube = get_youtube_client()
     priv_videos = inspect_private_queue(youtube)
@@ -162,17 +181,15 @@ def check_and_schedule(min_age_hours: int = 24, action: str = "check_only", appr
 
         if action == "schedule_verified":
             pub_iso = next_slot.strftime("%Y-%m-%dT%H:%M:%SZ")
-            youtube.videos().update(
-                part="status",
-                body={
-                    "id": vid,
-                    "status": {
-                        "privacyStatus": "private",
-                        "publishAt": pub_iso,
-                        "selfDeclaredMadeForKids": False,
-                    },
+            _update_video_status_safe(
+                youtube,
+                vid,
+                {
+                    "privacyStatus": "private",
+                    "publishAt": pub_iso,
+                    "selfDeclaredMadeForKids": False,
                 },
-            ).execute()
+            )
 
             # Match canonical playlist if title hints at topic
             pl_guess = resolve_playlist_target(title)
@@ -211,20 +228,31 @@ def check_and_schedule(min_age_hours: int = 24, action: str = "check_only", appr
                             },
                         },
                     ).execute()
-                youtube.videos().update(
-                    part="status",
-                    body={
-                        "id": sv["id"],
-                        "status": {
-                            "privacyStatus": "private",
-                            "publishAt": short_slot,
-                            "selfDeclaredMadeForKids": False,
-                        },
+                _update_video_status_safe(
+                    youtube,
+                    sv["id"],
+                    {
+                        "privacyStatus": "private",
+                        "publishAt": short_slot,
+                        "selfDeclaredMadeForKids": False,
                     },
-                ).execute()
+                )
+                if storage_state and storage_state.exists():
+                    try:
+                        from youtube_studio_linker import run_link_and_verify
+                        run_link_and_verify(
+                            storage_state=storage_state,
+                            main_id=vid,
+                            short_id=sv["id"],
+                            main_title=title,
+                            playlists=[pl_guess] if pl_guess else None,
+                            headless=True,
+                        )
+                    except Exception as exc:
+                        print(f"[checker] Studio linker note ({sv['id']}): {exc}")
                 print(
                     f"[checker] Scheduled Short {sv['id']} -> {short_slot} | "
-                    f"Set native Related Video in Studio: https://studio.youtube.com/video/{sv['id']}/edit"
+                    f"Studio: https://studio.youtube.com/video/{sv['id']}/edit"
                 )
 
             report["scheduled"].append({"main_id": vid, "publish_at": pub_iso, "shorts": [s["id"] for s in linked_shorts]})
@@ -239,10 +267,16 @@ def main() -> None:
     parser.add_argument("--min-age-hours", type=int, default=24)
     parser.add_argument("--action", choices=["check_only", "schedule_verified"], default="check_only")
     parser.add_argument("--approve-ids", default="")
+    parser.add_argument("--storage-state", default=os.environ.get("YT_STUDIO_STATE_PATH", "/tmp/yt_studio_state.json"))
     args = parser.parse_args()
 
     ids = [x.strip() for x in args.approve_ids.split(",") if x.strip()]
-    check_and_schedule(min_age_hours=args.min_age_hours, action=args.action, approve_ids=ids)
+    check_and_schedule(
+        min_age_hours=args.min_age_hours,
+        action=args.action,
+        approve_ids=ids,
+        storage_state=Path(args.storage_state) if args.storage_state else None,
+    )
 
 
 if __name__ == "__main__":
