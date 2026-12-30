@@ -32,9 +32,14 @@ except ImportError:  # Allow local audio/VFX synthesis without gradio_client
 
 
 def _hf_tokens() -> list[str]:
-    """Return list of configured Hugging Face tokens (supports HF_TOKENS or comma-separated HF_TOKEN)."""
-    raw = os.environ.get("HF_TOKENS") or os.environ.get("HF_TOKEN") or ""
-    tokens = [t.strip() for t in raw.split(",") if t.strip()]
+    """Return deduplicated Hugging Face tokens from HF_TOKENS, HF_TOKEN, HF_TOKEN_2, and HF_TOKEN_3."""
+    tokens: list[str] = []
+    for var in ("HF_TOKENS", "HF_TOKEN", "HF_TOKEN_2", "HF_TOKEN_3"):
+        raw = os.environ.get(var) or ""
+        for tok in raw.split(","):
+            clean = tok.strip()
+            if clean and clean not in tokens:
+                tokens.append(clean)
     return tokens or [""]
 
 
@@ -98,6 +103,17 @@ def _extract_gradio_image(result) -> str | None:
     return str(cur) if cur else None
 
 
+def _write_image_meta(out_path: Path, provider: str, aspect: str, size: tuple[int, int]) -> None:
+    """Record winning image provider alongside base.png so VFX knows whether to apply Pollinations bokeh softening."""
+    try:
+        out_path.with_suffix(".meta.json").write_text(
+            json.dumps({"provider": provider, "aspect": aspect, "width": int(size[0]), "height": int(size[1])}),
+            encoding="utf-8",
+        )
+    except Exception:
+        pass
+
+
 def _try_zimage_turbo(prompt: str, out_path: Path, aspect: str = "16:9") -> bool:
     """Generate native 2K art (16:9 landscape or 9:16 vertical portrait) via Tongyi-MAI/Z-Image-Turbo Space."""
     tw, th = (1080, 1920) if aspect == "9:16" else (2048, 1152)
@@ -119,7 +135,9 @@ def _try_zimage_turbo(prompt: str, out_path: Path, aspect: str = "16:9") -> bool
                 )
                 img_path = _extract_gradio_image(result)
                 if img_path and os.path.exists(str(img_path)):
-                    center_crop_16_9(Image.open(str(img_path)), tw, th).save(out_path)
+                    final_im = center_crop_16_9(Image.open(str(img_path)), tw, th)
+                    final_im.save(out_path)
+                    _write_image_meta(out_path, "zimage_turbo", aspect, final_im.size)
                     print(f"[image] Saved via Z-Image-Turbo ({res_preset})")
                     return True
             except Exception as exc:
@@ -161,7 +179,9 @@ def _try_cloudflare_flux2(prompt: str, out_path: Path, aspect: str = "16:9") -> 
             b64 = (resp.json().get("result") or {}).get("image")
             if b64:
                 img = Image.open(BytesIO(base64.b64decode(b64)))
-                center_crop_16_9(img, tw, th).save(out_path)
+                final_im = center_crop_16_9(img, tw, th)
+                final_im.save(out_path)
+                _write_image_meta(out_path, "cloudflare_flux2", aspect, final_im.size)
                 print(f"[image] Saved via Cloudflare ({model} {aspect})")
                 return True
         except Exception as exc:
@@ -188,7 +208,9 @@ def _try_qwen_image(prompt: str, out_path: Path, aspect: str = "16:9") -> bool:
             )
             img_path = _extract_gradio_image(result)
             if img_path and os.path.exists(str(img_path)):
-                center_crop_16_9(Image.open(str(img_path)), tw, th).save(out_path)
+                final_im = center_crop_16_9(Image.open(str(img_path)), tw, th)
+                final_im.save(out_path)
+                _write_image_meta(out_path, "qwen_image", aspect, final_im.size)
                 print(f"[image] Saved via Qwen/Qwen-Image-2512 ({aspect})")
                 return True
         except Exception as exc:
@@ -207,7 +229,9 @@ def _try_hf_flux_schnell(prompt: str, out_path: Path, aspect: str = "16:9") -> b
             result = client.predict(prompt, 0, True, w_req, h_req, 4, api_name="/infer")
             img_path = _extract_gradio_image(result)
             if img_path and os.path.exists(str(img_path)):
-                center_crop_16_9(Image.open(str(img_path)), tw, th).save(out_path)
+                final_im = center_crop_16_9(Image.open(str(img_path)), tw, th)
+                final_im.save(out_path)
+                _write_image_meta(out_path, "flux_schnell", aspect, final_im.size)
                 print(f"[image] Saved via FLUX.1-schnell ({aspect})")
                 return True
         except Exception as exc:
@@ -237,7 +261,9 @@ def _try_nvidia_flux(prompt: str, out_path: Path, aspect: str = "16:9") -> bool:
         b64 = arts[0].get("base64") if arts and isinstance(arts[0], dict) else None
         if b64:
             img = Image.open(BytesIO(base64.b64decode(b64)))
-            center_crop_16_9(img, tw, th).save(out_path)
+            final_im = center_crop_16_9(img, tw, th)
+            final_im.save(out_path)
+            _write_image_meta(out_path, "nvidia_flux", aspect, final_im.size)
             print(f"[image] Saved via NVIDIA NIM ({aspect})")
             return True
     except Exception as exc:
@@ -317,34 +343,45 @@ def generate_image(prompt: str, out_path: Path, aspect: str = "16:9") -> None:
             result = client.predict(full_prompt, "8-Step", api_name="/generate_image")
             img_path = _extract_gradio_image(result)
             if img_path and os.path.exists(str(img_path)):
-                center_crop_16_9(Image.open(str(img_path)), tw, th).save(out_path)
+                final_im = center_crop_16_9(Image.open(str(img_path)), tw, th)
+                final_im.save(out_path)
                 if _audit_image_with_groq_vision(out_path, prompt):
+                    _write_image_meta(out_path, "sdxl_lightning", aspect, final_im.size)
                     print("[image] Saved via AP123/SDXL-Lightning")
                     return
                 out_path.unlink(missing_ok=True)
         except Exception as exc:
             print(f"[image] SDXL-Lightning skipped ({exc}), using Pollinations...")
 
-    for pw, ph in ([(576, 1024), (720, 1280)] if aspect == "9:16" else [(1280, 720), (1024, 576)]):
+    polli_cands = (
+        [("flux", 1080, 1920), ("flux", 768, 1344), ("turbo", 720, 1280)]
+        if aspect == "9:16"
+        else [("flux", 1920, 1080), ("flux", 1536, 864), ("turbo", 1280, 720)]
+    )
+    for idx_p, (model_name, pw, ph) in enumerate(polli_cands):
         try:
-            encoded = urllib.parse.quote(f"{prompt}, borderless full-bleed twilight landscape, no text, no people, {aspect} framing")
+            if idx_p > 0:
+                time.sleep(16)
+            encoded = urllib.parse.quote(f"{prompt}, borderless full-bleed twilight landscape, ultra sharp, no text, no people, {aspect} framing")
             resp = requests.get(
-                f"https://image.pollinations.ai/prompt/{encoded}?width={pw}&height={ph}&nologo=true&seed={random.randint(1,999999)}",
+                f"https://image.pollinations.ai/prompt/{encoded}?model={model_name}&width={pw}&height={ph}&nologo=true&enhance=true&seed={random.randint(1,999999)}",
                 timeout=90,
             )
             resp.raise_for_status()
             tmp = out_path.with_suffix(".tmp.jpg")
             tmp.write_bytes(resp.content)
             raw = Image.open(tmp).convert("RGB")
-            # Crop 8% margin from every edge to remove black borders AND bottom-right Pollinations logo completely
+            # Minimal trim (2% sides/top, 7% bottom) preserves HD pixels while clearing Pollinations corner watermark
             mw, mh = raw.size
-            trimmed = raw.crop((int(mw * 0.08), int(mh * 0.08), int(mw * 0.92), int(mh * 0.92)))
-            center_crop_16_9(trimmed, tw, th).save(out_path)
+            trimmed = raw.crop((int(mw * 0.02), int(mh * 0.02), int(mw * 0.98), int(mh * 0.93)))
+            final_im = center_crop_16_9(trimmed, tw, th)
+            final_im.save(out_path)
+            _write_image_meta(out_path, "pollinations", aspect, final_im.size)
             tmp.unlink(missing_ok=True)
-            print(f"[image] Saved clean borderless via Pollinations ({aspect} {pw}x{ph})")
+            print(f"[image] Saved clean HD via Pollinations ({model_name} {aspect} req={pw}x{ph} cropped={trimmed.size} -> {tw}x{th})")
             return
         except Exception as exc:
-            print(f"[image] Pollinations {pw}x{ph} skipped ({exc})")
+            print(f"[image] Pollinations {model_name} {pw}x{ph} skipped ({exc})")
     raise RuntimeError(f"All free image generation providers failed for aspect={aspect}")
 
 

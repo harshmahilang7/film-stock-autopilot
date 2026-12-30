@@ -828,31 +828,59 @@ def main() -> None:
         check=True,
     )
 
-    # 3. Concat [12s Living SleepTube Intro] + [body loop * N] + [5s transparent Outro]
+    # 3. Concat [12s Living SleepTube Intro] + [body loop * N] + [exact remainder tail] + [5s Blurry Outro]
     body_dur = max(4.0, probe_video_duration(body_mp4))
     intro_dur = probe_video_duration(intro_mp4)
-    body_loops = max(1, int(max(0.0, seconds - intro_dur - 5.0) / body_dur) + 1)
+    outro_dur = probe_video_duration(outro_mp4)
+    body_target = max(0.0, float(seconds) - intro_dur - outro_dur)
+    full_loops = int(body_target // body_dur)
+    rem = body_target - (full_loops * body_dur)
+    if full_loops == 0 and rem < 0.5:
+        full_loops = 1
+        rem = 0.0
+
+    tail_mp4 = build_dir / "clip_body_tail.mp4"
+    tail_mp4.unlink(missing_ok=True)
+    if rem >= 0.40:
+        subprocess.run(
+            [
+                "ffmpeg", "-y", "-v", "error", "-i", str(body_mp4),
+                "-t", f"{rem:.3f}",
+                "-c:v", "libx264", "-preset", "medium", "-crf", "17",
+                "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
+                "-maxrate", "10000k", "-bufsize", "20000k", "-an",
+                str(tail_mp4),
+            ],
+            check=True,
+        )
+
     concat_file = build_dir / "concat_list.txt"
     with open(concat_file, "w", encoding="utf-8") as f:
         f.write(f"file '{intro_mp4.resolve().as_posix()}'\n")
-        for _ in range(body_loops):
+        for _ in range(full_loops):
             f.write(f"file '{body_mp4.resolve().as_posix()}'\n")
+        if tail_mp4.exists():
+            f.write(f"file '{tail_mp4.resolve().as_posix()}'\n")
         f.write(f"file '{outro_mp4.resolve().as_posix()}'\n")
 
-    print(f"[assemble] Muxing {seconds}s {width}x{height} video via stream-copy...")
+    print(
+        f"[assemble] Muxing {seconds}s {width}x{height} video via stream-copy "
+        f"(intro={intro_dur:.1f}s + {full_loops}x{body_dur:.1f}s + tail={rem if tail_mp4.exists() else 0.0:.1f}s + outro={outro_dur:.1f}s)..."
+    )
     subprocess.run(
         [
             "ffmpeg", "-y",
             "-f", "concat", "-safe", "0", "-i", str(concat_file),
             "-stream_loop", "-1", "-i", str(audio_aac),
-            "-t", str(seconds),
             "-map", "0:v:0", "-map", "1:a:0",
             "-c:v", "copy", "-c:a", "copy",
+            "-shortest",
             "-movflags", "+faststart",
             str(out_mp4),
         ],
         check=True,
     )
+    tail_mp4.unlink(missing_ok=True)
     size_mb = out_mp4.stat().st_size / (1024 * 1024)
     print(f"[assemble] Finished {out_mp4} ({size_mb:.1f} MB)")
 

@@ -16,6 +16,7 @@ Turns any static 16:9 image into a living, seamless looping video clip using vec
 from __future__ import annotations
 
 import hashlib
+import json
 import math
 import subprocess
 from pathlib import Path
@@ -358,10 +359,21 @@ def render_sleeptube_motion_clip(
     ox, oy = (rw - out_width) // 2, (rh - out_height) // 2
     base_fit = resized[oy : oy + out_height, ox : ox + out_width].astype(np.float32)
 
-    # SleepTube dreamy atmospheric soft-focus pass (masks AI/Cloudflare grain into silky velvet art while keeping neon ring tack-sharp)
-    base_silk = cv2.GaussianBlur(base_fit, (0, 0), sigmaX=max(1.8, out_height * 0.0024))
-    base_bloom = cv2.GaussianBlur(base_fit, (0, 0), sigmaX=max(9.0, out_height * 0.012))
-    base_fit = np.clip(base_silk * 0.78 + base_bloom * 0.24, 0.0, 255.0)
+    # Strictly apply intro-style dreamy bokeh blur ONLY when background image came from Pollinations fallback;
+    # premium models (Z-Image-Turbo, Qwen-Image, FLUX, Cloudflare, NVIDIA, GFlow) remain 100% razor-sharp!
+    img_provider = ""
+    meta_file = base_image.with_suffix(".meta.json")
+    if meta_file.exists():
+        try:
+            img_provider = str(json.loads(meta_file.read_text(encoding="utf-8")).get("provider") or "").lower()
+        except Exception:
+            img_provider = ""
+    if img_provider == "pollinations":
+        bw, bh = max(64, out_width // 6), max(36, out_height // 6)
+        small_b = cv2.resize(base_fit, (bw, bh), interpolation=cv2.INTER_AREA)
+        small_b = cv2.GaussianBlur(small_b, (21, 21), 0)
+        base_fit = cv2.resize(small_b, (out_width, out_height), interpolation=cv2.INTER_LINEAR)
+        print("[vfx] Pollinations image detected -> applying intro-style bokeh blur across body (circle & logo stay crisp).", flush=True)
 
     fx = detect_fx_profile(context_text)
     seed_bytes = hashlib.sha256(f"{base_image.name}|{context_text[:120]}".encode("utf-8")).digest()
@@ -629,7 +641,7 @@ def render_sleeptube_motion_clip(
             proc.wait()
     print(f"[vfx] Saved SleepTube-grade animated clip -> {out_mp4}", flush=True)
     out_mp4.with_suffix(".vfx.json").write_text(
-        __import__("json").dumps({"halo_style": halo_style, "layers": [k for k, v in fx.items() if v], "duration_sec": duration_sec, "fps": fps}),
+        json.dumps({"halo_style": halo_style, "layers": [k for k, v in fx.items() if v], "duration_sec": duration_sec, "fps": fps}),
         encoding="utf-8",
     )
     return out_mp4

@@ -193,9 +193,12 @@ def render_vertical_short(
         draw.text((lx, ty), ln, font=f_title, fill=(255, 255, 255, 250))
         ty += lh + 16
 
-    # Safe-Zone CTA Card strictly inside x=[85..885], y=[1330..1420] -> clears right Like/Comment AND bottom Title bar!
+    # Safe-Zone CTA Card strictly centered on frame (540px) while clearing right Like/Comment (x>=940) & bottom bar (y>=1470)
     cta_txt = "Headphones On  •  Full 8h Video in Description"
-    cta_box = (88, 1335, 888, 1412)
+    bb_c = draw.textbbox((0, 0), cta_txt, font=f_sub)
+    cta_w = min(780, max(680, (bb_c[2] - bb_c[0]) + 72))
+    cx0 = (w - cta_w) // 2
+    cta_box = (cx0, 1335, cx0 + cta_w, 1412)
     draw.rounded_rectangle(
         [(cta_box[0], cta_box[1]), (cta_box[2], cta_box[3])],
         radius=22,
